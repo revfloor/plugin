@@ -47,8 +47,9 @@ permissions, and only its instructions tell it to leave `.env` files alone.
   side effects could still do harm, so read the query first. A copy or a read-only user is safest.
 - **Your users' data.** It stays on your computer when you run the command yourself. From an agent, the
   plans, amounts and costs go to the company behind it, without user ids.
-- **Anonymous counts.** How the run ended, roughly how many users it found, and the version. No ids,
-  amounts, code or queries. `REVFLOOR_TELEMETRY=0` or `DO_NOT_TRACK=1` turns it off.
+- **Us.** This version sends us nothing. A later one may send anonymous counts: how the run ended and
+  roughly how many users it found. It will say so before it does, and `REVFLOOR_TELEMETRY=0` or
+  `DO_NOT_TRACK=1` will turn it off.
 
 ## What the numbers leave out
 
