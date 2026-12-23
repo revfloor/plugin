@@ -1,0 +1,14 @@
+{
+  "name": "revfloor",
+  "owner": {
+    "name": "Revfloor"
+  },
+  "plugins": [
+    {
+      "name": "revfloor",
+      "source": "./packages/plugin",
+      "description": "See which users of your app cost more than they pay."
+    }
+  ],
+  "description": "Tools for apps that pay for AI."
+}

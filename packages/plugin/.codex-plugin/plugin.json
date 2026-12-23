@@ -1,0 +1,7 @@
+{
+  "name": "revfloor",
+  "version": "0.1.0",
+  "description": "See which users of your app cost more than they pay.",
+  "license": "MIT",
+  "skills": "./skills/"
+}

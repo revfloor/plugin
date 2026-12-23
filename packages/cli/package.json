@@ -1,0 +1,36 @@
+{
+  "name": "revfloor",
+  "version": "0.1.0",
+  "description": "See which users of your app cost more than they pay.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/revfloor/plugin.git",
+    "directory": "packages/cli"
+  },
+  "type": "module",
+  "bin": {
+    "revfloor": "dist/cli.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "prices": "node scripts/update-prices.js"
+  },
+  "dependencies": {
+    "@clack/prompts": "1.9.0",
+    "pg": "8.23.1"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.8",
+    "@types/pg": "8.23.1",
+    "vitest": "5.1.2"
+  }
+}

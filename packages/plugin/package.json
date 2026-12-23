@@ -1,0 +1,15 @@
+{
+  "name": "@revfloor/plugin",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "build": "node --check hooks/confirm-query.js",
+    "test": "vitest run",
+    "typecheck": "node --check hooks/confirm-query.js"
+  },
+  "devDependencies": {
+    "vitest": "5.1.2"
+  }
+}
