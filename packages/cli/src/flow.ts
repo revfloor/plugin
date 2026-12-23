@@ -55,6 +55,7 @@ async function writeQuery(folder: string, file: string): Promise<Result | undefi
     ui.log.warn(
       `Your app calls AI but does not store who made each call and how much it used,\nso there is no way to tell what each user costs.${places ? `\n\n${places}` : ''}`,
     );
+    if (finding.note) ui.log.info(wrap(plain(finding.note)));
     ui.log.info(
       'Claude Code can add it on a new branch. For this it runs as usual: it can change files\nand run commands, and it asks you first.',
     );
@@ -104,12 +105,17 @@ async function askSettings(folder: string, usage: Usage[]): Promise<Settings> {
       `The query returns ${names.length} plans, so its plan column is probably wrong.`,
     );
   }
+  if (names.some((name) => !Object.hasOwn(plans, name))) {
+    ui.log.info(
+      'Prices are per month. For a yearly plan, divide by 12. For a trial or a plan that was\npaid once, write 0: those users are counted with the free ones.',
+    );
+  }
   let changed = false;
   for (const name of names) {
     if (Object.hasOwn(plans, name)) continue;
     const text = answered(
       await ui.text({
-        message: `What does the plan "${plain(name)}" cost per month, in dollars?`,
+        message: `What does the plan "${plain(name)}" cost per month, in US dollars?`,
         placeholder: '20.00',
         validate: (value) =>
           parsePrice(value ?? '') === undefined ? 'Write it like 19.99, or 0 if free' : undefined,
@@ -173,7 +179,11 @@ export async function run(folder: string): Promise<Result> {
     console.log(`\n${plain(sql)}\n`);
     if (!(await confirm('Run this query, read only?'))) throw new Cancelled();
   }
-  approve(sql, target);
+  try {
+    approve(sql, target);
+  } catch {
+    ui.log.warn('Could not save your approval, so a coding agent will have to ask for it again.');
+  }
   const usage = await readUsage(url, sql);
   if (usage.length === 0) {
     ui.log.warn('The query found no users in the last 30 days.');

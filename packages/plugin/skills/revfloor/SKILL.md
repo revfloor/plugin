@@ -32,7 +32,7 @@ Run `npx --yes revfloor report`.
 ## User ids
 
 Users appear as "user 1", "user 2". The real ids go to the company behind you if you print them. If the
-developer needs them, tell them that first. After a yes, add `--ids`. They can also run `npx revfloor` in
+developer needs them, tell them that first. After a yes, add `--ids`, as its own command. They can also run `npx revfloor` in
 their own terminal, where the ids stay on their computer.
 
 ## When it does not run
@@ -43,5 +43,6 @@ their own terminal, where the ids stay on their computer.
 - **No DATABASE_URL:** ask which env file holds it and add `--env-file <path>` to both commands. Do not
   open that file yourself. The command reads only that one value.
 - **Missing prices:** ask what each plan costs per month and what percentage the store takes. Write them
-  to `revfloor.json`: `{"plans": {"pro": "20.00"}, "storeFeePercent": 15}`. Do not guess them from code.
+  to `revfloor.json`: `{"plans": {"pro": "20.00"}, "storeFeePercent": 15}`. A yearly price is divided by 12. A trial or a plan
+  paid once is "0". Do not guess prices from code.
 - **Anything else:** show the message as it is.

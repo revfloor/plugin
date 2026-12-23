@@ -49,9 +49,21 @@ describe('query text', () => {
   );
 });
 
+it('is quick with a long separator after the semicolon', () => {
+  const sql = `select 1; ${'-'.repeat(500)}\nselect 2 ${'/* a */'.repeat(200)}`;
+  expect(cleanQuery(sql)).toBe(sql);
+});
+
+it('tells two databases on a shared server apart', () => {
+  const target = (address: string) => describeTarget(`postgres://${address}`);
+  expect(target('postgres.a:p@pool:6543/db')).not.toBe(target('postgres.b:p@pool:6543/db'));
+  expect(target('u:p@h/db?options=project%3Da')).not.toBe(target('u:p@h/db?options=project%3Db'));
+  expect(target('u:secret@h/db')).not.toContain('secret');
+});
+
 it('names the database that the driver will use', () => {
   expect(describeTarget('postgres://u:p@localhost/app?host=prod.example.com')).toBe(
-    'prod.example.com:5432/app',
+    'u@prod.example.com:5432/app',
   );
 });
 

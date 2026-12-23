@@ -35,11 +35,14 @@ Answer with a status:
 - "query": you found it. Put the query in sql.
 - "not_stored": the app calls AI, but does not store which user made the call or how many tokens it used. Leave sql empty.
 - "no_ai": the app does not call AI. Leave sql empty.
-In files, list where the app calls AI, as path:line. In note, say in one plain sentence what you were unsure about, or leave it empty.`;
+In files, list where the app calls AI, as path:line. Put the calls that its users set off first, and leave out admin tools and scheduled jobs when there are others.
+In note, write one plain sentence. For "query", say what you were unsure about, or leave it empty. For "not_stored", say what the app does store that comes closest, such as a count of requests, and per what.`;
 
 export const loggingPrompt = `This app calls AI but does not store what each user costs. Add that.
 
-For every AI call, store: user id, model, input tokens without the cached ones, cached tokens, cache write tokens, output tokens, and the time. Take the numbers from the provider's response, streamed responses included.
+Start from the calls that the app's own users set off, and change only those. Leave out admin tools and scheduled jobs, and name them at the end. Reuse one small helper instead of repeating the code.
+
+For every one of these AI calls, store: user id, model, input tokens without the cached ones, cached tokens, cache write tokens, output tokens, and the time. When the app can be used without an account, store the id it uses for the device instead of leaving the user empty. Take the numbers from the provider's response, streamed responses included.
 
 Follow the way this project already writes migrations and talks to its database. If saving a row fails, the user must still get their answer. Do not store prompts or answers. Do not run migrations, do not commit, and do not change prices, plans or limits.
 

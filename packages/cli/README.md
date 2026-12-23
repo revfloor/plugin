@@ -33,6 +33,9 @@ keeps these commands honest. It does not limit what else your agent may do in yo
 
 ## What it can touch
 
+This is about `npx revfloor` in your terminal. From a chat, your agent keeps its usual tools and
+permissions, and only its instructions tell it to leave `.env` files alone.
+
 - **Your code, to write the query.** Claude Code gets three tools: read, search and list files in this
   folder. It cannot run commands or change files. It cannot open `.env*`, `*.env`, `.npmrc`, `.netrc`,
   `*.pem`, `*.key`, `*.p8`, `*.p12`, `*credentials*.json` or `*service-account*.json`. Keys kept

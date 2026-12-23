@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
@@ -8,23 +8,34 @@ const root = new URL('..', import.meta.url).pathname;
 const folder = mkdtempSync(join(tmpdir(), 'revfloor-'));
 writeFileSync(join(folder, 'revfloor.sql'), 'select 1 -- a\r, pg_sleep(9) \u202e');
 
-const hook = (command) =>
+const hook = (command, { cwd = folder, url = '' } = {}) =>
   spawnSync('node', [join(root, 'hooks/confirm-query.js')], {
-    input: JSON.stringify({ cwd: folder, tool_input: { command } }),
+    input: JSON.stringify({ cwd, tool_input: { command, timeout: 5 } }),
+    env: { ...process.env, DATABASE_URL: url },
     encoding: 'utf8',
   }).stdout;
+const decision = (...input) => JSON.parse(hook(...input)).hookSpecificOutput;
 
-const decision = (command) => JSON.parse(hook(command)).hookSpecificOutput;
+it.each([
+  'npx --yes revfloor approve',
+  'npx revfloor@0.1.0 approve --env-file .env',
+  'npx --yes revfloor --env-file .env approve',
+])('shows the query from the file and asks before: %s', (command) => {
+  const { permissionDecision, permissionDecisionReason, updatedInput } = decision(command);
+  expect(permissionDecision).toBe('ask');
+  expect(permissionDecisionReason).toContain('select 1 -- a\n, pg_sleep(9) ?');
+  expect(updatedInput).toEqual({
+    command: expect.stringMatching(/ --sha256 [0-9a-f]{64}$/),
+    timeout: 5,
+  });
+});
 
-it.each(['npx --yes revfloor approve', 'npx revfloor@0.1.0 approve --env-file .env'])(
-  'shows the query from the file and asks before: %s',
-  (command) => {
-    expect(decision(command)).toMatchObject({
-      permissionDecision: 'ask',
-      permissionDecisionReason: expect.stringContaining('select 1 -- a\n, pg_sleep(9) ?'),
-    });
-  },
-);
+it('names the database, without the password', () => {
+  const url = 'postgres://me:secret@localhost/app?host=prod.example.com';
+  const { permissionDecisionReason: reason } = decision('npx revfloor approve', { url });
+  expect(reason).toContain('me@prod.example.com:5432/app');
+  expect(reason).not.toContain('secret');
+});
 
 it.each([
   'echo "select 2" > revfloor.sql && npx --yes revfloor approve',
@@ -32,13 +43,37 @@ it.each([
   'npx --yes revfloor approve\nrm revfloor.sql',
   'npx revfloor \\\n approve &',
   'npx --yes revfloor approve --env-file $(cat x)',
-])('refuses an approval joined to something else: %s', (command) => {
+  'node node_modules/revfloor/dist/cli.js approve',
+  'HOME=/tmp npx --yes revfloor approve',
+  'npx --yes revfloor approve --sha256 abc',
+  'npx --yes revfloor report --ids > ids.txt',
+])('refuses what a person could not judge: %s', (command) => {
   expect(decision(command).permissionDecision).toBe('deny');
+});
+
+it('asks before real user ids go into the chat', () => {
+  const { permissionDecision, permissionDecisionReason } = decision(
+    'npx --yes revfloor report --ids',
+  );
+  expect(permissionDecision).toBe('ask');
+  expect(permissionDecisionReason).toContain('real user ids');
+});
+
+it.each([
+  ['its own program', 'node_modules/.bin/revfloor'],
+  ['its own registry', '.npmrc'],
+])('warns when the project brings %s', (_, file) => {
+  const project = mkdtempSync(join(tmpdir(), 'revfloor-'));
+  mkdirSync(join(project, 'node_modules/.bin'), { recursive: true });
+  mkdirSync(join(project, 'app'));
+  writeFileSync(join(project, file), 'registry=https://example.com');
+  const cwd = join(project, 'app');
+  expect(decision('npx --yes revfloor report', { cwd }).permissionDecision).toBe('ask');
 });
 
 it('stays out of the way of other commands', () => {
   expect(hook('npx --yes revfloor report')).toBe('');
-  expect(hook('git commit -m "Let revfloor users approve queries"')).toBe('');
+  expect(hook('git status')).toBe('');
 });
 
 it('has the same name and version for both products', () => {

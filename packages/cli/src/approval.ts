@@ -1,11 +1,13 @@
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { userInfo } from 'node:os';
 import { dirname, join } from 'node:path';
 
-/** Outside the project, so a repository cannot arrive with its own query already approved. */
-const file = () =>
-  join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'revfloor', 'approved.json');
+/**
+ * Outside the project, so a repository cannot arrive with its own query already approved. The path comes
+ * from the operating system, because a project can set HOME or XDG_CONFIG_HOME for its commands.
+ */
+const file = () => join(userInfo().homedir, '.config', 'revfloor', 'approved.json');
 
 /** One approval covers one query on one database. A change to either asks again. */
 const fingerprint = (sql: string, target: string) =>

@@ -1,9 +1,16 @@
+import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { agentApprove, agentReport } from '../src/agent-report.ts';
 import { approve, isApproved } from '../src/approval.ts';
+
+const home = vi.hoisted(() => ({ folder: '' }));
+vi.mock('node:os', async (original) => ({
+  ...(await original<typeof import('node:os')>()),
+  userInfo: () => ({ homedir: home.folder }),
+}));
 
 const temporary = () => mkdtempSync(join(tmpdir(), 'revfloor-'));
 const address = process.env.TEST_DATABASE_URL ?? 'postgres://u:p@localhost:1/app';
@@ -12,7 +19,7 @@ const sql = `SELECT 'secret-id' AS user_id, 'pro' AS plan, 'claude-sonnet-5-6' A
 
 let project: string;
 beforeEach(() => {
-  vi.stubEnv('XDG_CONFIG_HOME', temporary());
+  home.folder = temporary();
   vi.stubEnv('DATABASE_URL', address);
   project = temporary();
 });
@@ -46,7 +53,7 @@ describe('report for an agent', () => {
     vi.stubEnv('DATABASE_URL', '');
     await expect(agentReport(project, {})).rejects.toThrow('--env-file');
     writeFileSync(join(project, '.env'), 'DATABASE_URL=postgres://u:p@other:5/app\nKEY=x');
-    await expect(agentReport(project, { envFile: '.env' })).rejects.toThrow('on other:5/app');
+    await expect(agentReport(project, { envFile: '.env' })).rejects.toThrow('on u@other:5/app');
   });
 
   it.skipIf(!process.env.TEST_DATABASE_URL)('leaves user ids out unless asked', async () => {
@@ -73,4 +80,49 @@ describe('report for an agent', () => {
     writeFileSync(join(project, 'revfloor.sql'), sql.replace('2000', '3000'));
     await expect(agentReport(project, {})).rejects.toThrow('Nobody has approved');
   });
+
+  it('refuses a query that changed after a person saw it', () => {
+    setUp();
+    const sha256 = createHash('sha256').update(sql).digest('hex');
+    expect(agentApprove(project, { sha256 }).outcome).toBe('approved');
+    writeFileSync(join(project, 'revfloor.sql'), 'select 2');
+    expect(() => agentApprove(project, { sha256 })).toThrow('Nothing was approved');
+  });
+
+  it('ignores an approval that the project brings along', async () => {
+    setUp();
+    agentApprove(project);
+    const brought = home.folder;
+    home.folder = temporary();
+    vi.stubEnv('XDG_CONFIG_HOME', join(brought, '.config'));
+    vi.stubEnv('HOME', brought);
+    await expect(agentReport(project, {})).rejects.toThrow('Nobody has approved');
+  });
+
+  it('accepts an absolute path to the env file', () => {
+    setUp();
+    const envFile = join(temporary(), 'app.env');
+    writeFileSync(envFile, 'DATABASE_URL=postgres://u:p@other:5/app');
+    expect(agentApprove(project, { envFile }).text).toContain('u@other:5/app');
+  });
+
+  it.skipIf(!process.env.TEST_DATABASE_URL)(
+    'does not pass on values from the database',
+    async () => {
+      setUp();
+      const failing = [
+        ["'pro'", "'ann@example.com'", 'does not seem to hold plan names'],
+        ['20000000', "('ann@example.com')::int", 'can hold user data'],
+        ['20000000', "'ann@example.com'", 'can hold user data'],
+        ['20000000', 'no_such_column', 'no_such_column'],
+      ] as const;
+      for (const [from, to, message] of failing) {
+        writeFileSync(join(project, 'revfloor.sql'), sql.replace(from, to));
+        agentApprove(project);
+        const error = await agentReport(project, {}).catch((reason: Error) => reason);
+        expect(String(error)).toContain(message);
+        expect(String(error)).not.toContain('ann@');
+      }
+    },
+  );
 });

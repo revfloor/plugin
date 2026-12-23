@@ -41,6 +41,7 @@ const options = {
   demo: { type: 'boolean' },
   'env-file': { type: 'string' },
   ids: { type: 'boolean' },
+  sha256: { type: 'string' },
   help: { type: 'boolean', short: 'h' },
   version: { type: 'boolean', short: 'v' },
 } as const;
@@ -56,6 +57,7 @@ function readArguments() {
     throw new Error(`Unknown command: ${positionals.join(' ')}`);
   }
   if (values.ids && command !== 'report') throw new Error('--ids works only with report.');
+  if (values.sha256 && command !== 'approve') throw new Error('--sha256 works only with approve.');
   if (values['env-file'] && command !== 'report' && command !== 'approve') {
     throw new Error('--env-file works only with approve and report.');
   }
@@ -85,15 +87,12 @@ async function interactive(): Promise<Result> {
 
 async function forAgent(
   command: Exclude<Command, 'instructions'>,
-  envFile: string | undefined,
-  ids: boolean | undefined,
+  options: { envFile?: string; ids?: boolean; sha256?: string },
 ): Promise<Result> {
   try {
     const folder = process.cwd();
     const result =
-      command === 'approve'
-        ? agentApprove(folder, envFile)
-        : await agentReport(folder, { envFile, ids });
+      command === 'approve' ? agentApprove(folder, options) : await agentReport(folder, options);
     console.log(result.text);
     return result;
   } catch (error) {
@@ -131,7 +130,8 @@ async function main(): Promise<number> {
     console.log(`\n${intro(version)}\n\nMade-up users\n\n${text}`);
     result = { outcome: 'demo' };
   } else if (args.command) {
-    result = await forAgent(args.command, args['env-file'], args.ids);
+    const { ids, sha256, 'env-file': envFile } = args;
+    result = await forAgent(args.command, { envFile, ids, sha256 });
   } else {
     result = await interactive();
   }
