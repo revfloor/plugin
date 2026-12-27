@@ -76,11 +76,13 @@ export function makeBills(rows: Usage[], settings: Settings): Bills {
     if (user.paid !== paid)
       throw new Error('A user has more than one plan. The query should return one for each.');
     users.set(row.user, user);
-    // Images are often stored with a model and no tokens. Only people without calls have neither.
-    if (row.model !== null || !row.complete) user.usedAi = true;
-    if (!row.complete) user.complete = false;
-
     const tokens = row.input + row.cached + row.cacheWrite + row.output;
+    // Images are often stored with a model and no tokens. They cost something, but we do not know what.
+    // Only people without calls have neither.
+    if (!row.complete || (row.model !== null && tokens === 0n)) {
+      user.usedAi = true;
+      user.complete = false;
+    }
     if (tokens === 0n) continue;
     user.usedAi = true;
     const price = row.model === null ? undefined : findPrice(row.model);

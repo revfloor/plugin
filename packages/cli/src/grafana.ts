@@ -117,7 +117,14 @@ export const dashboard = {
       ],
       {
         fieldConfig: {
-          defaults: { unit: 'currencyUSD', decimals: 2, min: 0, color: fixed(vermilion) },
+          defaults: {
+            // Grafana hides the name when there is only one bar, unless it is set here.
+            displayName: '${__series.name}',
+            unit: 'currencyUSD',
+            decimals: 2,
+            min: 0,
+            color: fixed(vermilion),
+          },
           overrides: [],
         },
         options: {

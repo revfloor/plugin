@@ -39,6 +39,9 @@ describe('makeBills', () => {
     ];
     const used = makeBills(rows, settings).bills.map(({ user, usedAi }) => [user, usedAi]);
     expect(Object.fromEntries(used)).toEqual({ image: true, nobody: false, lost: true });
+    // An image without tokens is not free.
+    const priced = makeBills(rows, settings).bills.map(({ user, complete }) => [user, complete]);
+    expect(Object.fromEntries(priced)).toEqual({ image: false, nobody: true, lost: false });
   });
 
   it('adds up the models of one user before it rounds', () => {
@@ -80,7 +83,8 @@ describe('report', () => {
   });
 
   it('counts free users apart', () => {
-    const rows = [row({ user: 'free', plan: null, input: 1_000_000n }), row({ user: 'paying' })];
+    const free = row({ user: 'free', plan: null, input: 1_000_000n });
+    const rows = [free, row({ user: 'paying', model: null })];
     const text = report(makeBills(rows, settings), settings);
     expect(text).toContain('No paying user is below the floor');
     expect(text).toContain('1 free user costs you $2.00 a month.');
