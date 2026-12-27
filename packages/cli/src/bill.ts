@@ -29,6 +29,10 @@ export type Bill = {
   pico: bigint;
   left: bigint;
   complete: boolean;
+  /** False when we saw no AI call of theirs. */
+  usedAi: boolean;
+  /** Missing when the payments hold amounts instead of plans. */
+  plan?: string;
 };
 
 export type Bills = { bills: Bill[]; unknownModels: Set<string> };
@@ -56,20 +60,30 @@ export function findPrice(model: string): Price | undefined {
 }
 
 export function makeBills(rows: Usage[], settings: Settings): Bills {
-  const users = new Map<string, { paid: bigint; pico: bigint; complete: boolean }>();
+  const users = new Map<string, Omit<Bill, 'user' | 'cost' | 'left'>>();
   const unknownModels = new Set<string>();
   for (const row of rows) {
     const paid = row.plan === null ? 0n : settings.plans[row.plan];
     if (paid === undefined)
       throw new Error(`revfloor.json has no price for the plan "${row.plan}".`);
-    const user = users.get(row.user) ?? { paid, pico: 0n, complete: true };
+    const user = users.get(row.user) ?? {
+      paid,
+      pico: 0n,
+      complete: true,
+      usedAi: false,
+      ...(row.plan !== null && { plan: row.plan }),
+    };
     if (user.paid !== paid)
       throw new Error('A user has more than one plan. The query should return one for each.');
     users.set(row.user, user);
-    if (!row.complete) user.complete = false;
+    if (!row.complete) {
+      user.complete = false;
+      user.usedAi = true;
+    }
 
     const tokens = row.input + row.cached + row.cacheWrite + row.output;
     if (tokens === 0n) continue;
+    user.usedAi = true;
     const price = row.model === null ? undefined : findPrice(row.model);
     if (!price) {
       unknownModels.add(row.model ?? 'calls without a model name');
@@ -82,9 +96,7 @@ export function makeBills(rows: Usage[], settings: Settings): Bills {
       row.cacheWrite * perToken(price.cacheWrite) +
       row.output * perToken(price.output);
   }
-  const bills = [...users].map(([user, { paid, pico, complete }]) =>
-    makeBill(user, paid, pico, complete, settings.storeFee),
-  );
+  const bills = [...users].map(([user, usage]) => makeBill({ user, ...usage }, settings.storeFee));
   return { bills: worstFirst(bills), unknownModels };
 }
 
@@ -94,15 +106,9 @@ export const feeOf = (paid: bigint, storeFee: bigint) =>
 
 export const toCents = (pico: bigint) => (pico + PICO_PER_CENT / 2n) / PICO_PER_CENT;
 
-export function makeBill(
-  user: string,
-  paid: bigint,
-  pico: bigint,
-  complete: boolean,
-  storeFee: bigint,
-): Bill {
-  const cost = feeOf(paid, storeFee) + toCents(pico);
-  return { user, paid, cost, pico, left: paid - cost, complete };
+export function makeBill(usage: Omit<Bill, 'cost' | 'left'>, storeFee: bigint): Bill {
+  const cost = feeOf(usage.paid, storeFee) + toCents(usage.pico);
+  return { ...usage, cost, left: usage.paid - cost };
 }
 
 export const worstFirst = (bills: Bill[]) =>

@@ -1,7 +1,8 @@
 import { styleText } from 'node:util';
+import { type Advice, advise } from './advice.ts';
 import { type Bill, type Bills, formatCents, pricesDate, type Settings, toCents } from './bill.ts';
 import { chart } from './chart.ts';
-import { loss, plain } from './text.ts';
+import { count, loss, plain, wrap } from './text.ts';
 
 const MAX_ROWS = 10;
 const date = new Date(pricesDate).toLocaleDateString('en-GB', {
@@ -10,7 +11,6 @@ const date = new Date(pricesDate).toLocaleDateString('en-GB', {
   year: 'numeric',
   timeZone: 'UTC',
 });
-export const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const sum = (amounts: bigint[]) => amounts.reduce((total, amount) => total + amount, 0n);
 
 function table(title: string, bills: Bill[]): string {
@@ -51,12 +51,36 @@ export type Source = {
   noPrice: string;
   notes: string[];
   estimate: string;
+  /** Spend of calls that carried no id. */
+  nameless?: bigint;
+  /** The command that lists who pays and does not use the AI. */
+  list?: string;
 };
+
+/** A command stays on one line, so that people can copy it. */
+const isCommand = (line: string) => line.startsWith('npx ');
+
+/** The advice as a numbered list. */
+export const adviceText = (advice: Advice[]) =>
+  advice
+    .map(({ title, lines }, index) => {
+      const [first = '', ...rest] = wrap(title).split('\n');
+      const text = [
+        ...rest,
+        ...lines.flatMap((line) => (isCommand(line) ? line : wrap(line).split('\n'))),
+      ];
+      return [
+        styleText('bold', `${index + 1}. ${first}`),
+        ...text.map((line) => `   ${line}`),
+      ].join('\n');
+    })
+    .join('\n\n');
 
 export const ownPrices: Source = {
   who: 'user',
   noPrice: 'no list price for',
   notes: [],
+  list: 'npx revfloor unused --ids',
   estimate: `Estimate from list prices of ${date}. It ignores discounts, refunds, currencies\nand higher prices for long prompts.`,
 };
 
@@ -65,6 +89,7 @@ export function report(
   { bills, unknownModels }: Bills,
   settings: Settings,
   source = ownPrices,
+  withAdvice = true,
 ): string {
   const { who } = source;
   const paying = bills.filter((bill) => bill.paid > 0n);
@@ -106,6 +131,9 @@ export function report(
     const reason = names ? `${source.noPrice} ${names}` : 'calls stored without token counts';
     parts.push(`Not counted: ${reason}.\nWhere you see > or <, the real cost is higher.`);
   }
-  parts.push(...source.notes, styleText('dim', source.estimate));
+  parts.push(...source.notes);
+  const advice = withAdvice ? advise({ bills, settings, ...source }) : [];
+  if (advice.length > 0) parts.push(styleText('dim', 'what you can do'), adviceText(advice));
+  parts.push(styleText('dim', source.estimate));
   return parts.join('\n\n');
 }

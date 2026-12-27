@@ -4,6 +4,7 @@ import { toUsage } from './database.ts';
 import { demoSettings, demoUsage } from './demo.ts';
 import { ownPrices, report, type Source } from './report.ts';
 import { type By, type SpendSource, spendBills } from './spend.ts';
+import { listCommand } from './unused.ts';
 
 export type NumbersOptions = {
   demo?: boolean;
@@ -15,7 +16,13 @@ export type NumbersOptions = {
   by: By;
 };
 
-export type Numbers = Bills & { settings: Settings; who: By; source: Source };
+export type Numbers = Bills & {
+  settings: Settings;
+  who: By;
+  source: Source;
+  /** False when users have numbers instead of their ids. */
+  named: boolean;
+};
 
 /** Reads the current numbers. `prices` replaces the price of some plans, to try them. */
 export type ReadNumbers = (prices?: Settings['plans']) => Promise<Numbers>;
@@ -36,7 +43,7 @@ export function numbersFrom(folder: string, options: NumbersOptions): ReadNumber
     return { ...settings, plans: { ...settings.plans, ...prices } };
   };
 
-  async function read(prices?: Settings['plans']): Promise<Numbers> {
+  async function read(prices?: Settings['plans']): Promise<Omit<Numbers, 'named'>> {
     const { spend } = options;
     if (spend) {
       const { result, settings, word } = await spendBills(folder, spend, options, (payments) => {
@@ -50,16 +57,23 @@ export function numbersFrom(folder: string, options: NumbersOptions): ReadNumber
         noPrice: spend.noPrice,
         notes: [],
         estimate: spend.estimate,
+        nameless: result.nameless,
+        list: listCommand(options, spend.flag),
       };
       return { ...result, settings, who: word, source };
     }
     const usage = options.demo ? demoUsage : await readApproved(folder, options.envFile, toUsage);
     const saved = options.demo ? demoSettings : savedSettings(folder, usage);
     const settings = change(saved, prices);
-    return { ...makeBills(usage, settings), settings, who: 'user', source: ownPrices };
+    return {
+      ...makeBills(usage, settings),
+      settings,
+      who: 'user',
+      source: { ...ownPrices, list: listCommand(options) },
+    };
   }
 
-  const kept = new Map<string, { until: number; numbers: Promise<Numbers> }>();
+  const kept = new Map<string, { until: number; numbers: ReturnType<typeof read> }>();
   return async (prices) => {
     const key = JSON.stringify(Object.entries(prices ?? {}).map(([k, v]) => [k, String(v)]));
     const before = kept.get(key);
@@ -73,11 +87,11 @@ export function numbersFrom(folder: string, options: NumbersOptions): ReadNumber
     }
     const { bills, ...rest } = await numbers;
     // Ids can reach the company behind an agent, or a screen in the office, so they are off by default.
-    const shown =
-      options.ids || options.demo
-        ? bills
-        : bills.map((bill, index) => ({ ...bill, user: `${rest.who} ${index + 1}` }));
-    return { ...rest, bills: shown };
+    const named = Boolean(options.ids || options.demo);
+    const shown = named
+      ? bills
+      : bills.map((bill, index) => ({ ...bill, user: `${rest.who} ${index + 1}` }));
+    return { ...rest, bills: shown, named };
   };
 }
 
@@ -114,7 +128,8 @@ export function atLimit(bills: Bill[], limit: bigint) {
   };
 }
 
+/** The report without the advice, which has a question of its own over MCP. */
 export const reportOf = ({ bills, unknownModels, settings, source }: Numbers) =>
   bills.length === 0
     ? 'No users in the last 30 days.'
-    : report({ bills, unknownModels }, settings, source);
+    : report({ bills, unknownModels }, settings, source, false);

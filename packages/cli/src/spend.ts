@@ -4,12 +4,21 @@ import { readApproved, savedSettings } from './agent-report.ts';
 import { type Bills, formatCents, makeBill, type Settings, toCents, worstFirst } from './bill.ts';
 import { askSettings, type Result } from './flow.ts';
 import { type Payment, paidPerUser, readPaymentFile, toPayment, wordFor } from './payments.ts';
-import { count, report } from './report.ts';
+import { report } from './report.ts';
+import { count } from './text.ts';
+import { listCommand } from './unused.ts';
 
 export type By = 'user' | 'customer';
 
 /** What one user cost with one model. Amounts are in pico-dollars. */
-export type Spend = { user: string; model: string; pico: bigint; calls: bigint };
+export type Spend = {
+  user: string;
+  model: string;
+  pico: bigint;
+  calls: bigint;
+  /** True when they used the AI in a way that is not a call to a model we know. */
+  used?: boolean;
+};
 
 /** `total` is all the spend, calls without a user included. */
 export type Spending = {
@@ -24,6 +33,8 @@ export type SpendOptions = { envFile?: string; ids?: boolean; paid?: string; by:
 /** A place that already knows what each user costs. */
 export type SpendSource = {
   name: string;
+  /** The option that chooses it, for the commands that work with every source. */
+  flag: string;
   /** `users` are the ids in the payments, for a source that cannot list everybody at once. */
   read: (folder: string, options: SpendOptions, users: string[]) => Promise<Spending>;
   /** How the app sends the id of a user, for the messages that say it is missing. */
@@ -55,13 +66,14 @@ export function match(
   // everybody's calls to a model together.
   const free = new Set([...perModel].filter(([, sum]) => sum === 0n).map(([model]) => model));
 
-  const costs = new Map<string, { pico: bigint; complete: boolean }>();
+  const costs = new Map<string, { pico: bigint; complete: boolean; usedAi: boolean }>();
   const unknownModels = new Set<string>();
   let named = 0n;
   for (const row of rows) {
     named += row.pico;
-    const cost = costs.get(row.user) ?? { pico: 0n, complete: true };
+    const cost = costs.get(row.user) ?? { pico: 0n, complete: true, usedAi: false };
     cost.pico += row.pico;
+    if (row.used || row.calls > 0n || row.pico > 0n) cost.usedAi = true;
     if (row.calls > 0n && free.has(row.model)) {
       cost.complete = false;
       unknownModels.add(row.model || 'calls without a model name');
@@ -75,8 +87,8 @@ export function match(
     strangers.pico += cost.pico;
   }
   const bills = [...paid].map(([user, amount]) => {
-    const cost = costs.get(user);
-    return makeBill(user, amount, cost?.pico ?? 0n, cost?.complete ?? true, storeFee);
+    const cost = costs.get(user) ?? { pico: 0n, complete: true, usedAi: false };
+    return makeBill({ user, paid: amount, ...cost }, storeFee);
   });
   const nameless = total > named ? total - named : 0n;
   return { bills: worstFirst(bills), unknownModels, strangers, nameless };
@@ -106,6 +118,13 @@ export async function spendBills(
   const spending = await source.read(folder, options, users);
   const settings = await chooseSettings(payments, word);
   const result = match(spending, paidPerUser(payments, settings), settings.storeFee);
+  const plans = new Map(
+    payments.flatMap(({ user, plan }) => (plan === null ? [] : [[user, plan]])),
+  );
+  result.bills = result.bills.map((bill) => {
+    const plan = plans.get(bill.user);
+    return plan === undefined ? bill : { ...bill, plan };
+  });
 
   if (spending.rows.length === 0) {
     throw new Error(
@@ -161,6 +180,8 @@ export async function spendReport(
       who: word,
       noPrice: source.noPrice,
       notes,
+      nameless,
+      list: listCommand(options, source.flag),
       estimate: `${source.estimate}\nCheck them against the bill of your AI provider.`,
     }),
   };

@@ -15,8 +15,34 @@ npx revfloor          # your own data
 3. After you say yes, it runs the query on the PostgreSQL database in `DATABASE_URL`.
 4. It asks what each plan costs and what the store takes, and saves that in `revfloor.json`.
 
+5. It prints which users cost more than they pay, and what you can do about it.
+
 If your app does not store who made each AI call, it says so and offers to have Claude Code add it on a
 new branch.
+
+## What it suggests
+
+Under the numbers, the report says what you can do:
+
+- **A limit** for each plan that loses money: the most AI a user can use before you lose, how many users it would have
+  stopped and how much it would have saved.
+- **A higher plan** for the users who cost too much, and what they would have to pay to cover their own AI.
+- **A new price**, if a rise for everybody makes up for the loss without doubling the price. It says how many users can
+  leave before you keep less than today.
+- **Your free users**, when they cost more than you lose on the paying ones.
+- **Who pays and does not use the AI.** To list them, for a message that shows them what it does:
+
+```
+npx revfloor unused --ids > people.csv
+```
+
+The file has `user_id`, `plan` and `paid`. Add `--litellm`, `--langfuse`, `--vercel` or `--costs costs.csv`, and `--paid
+paid.csv`, if the costs come from there. Calls without a user id can hide somebody who did use the AI, and the command
+says when there are some.
+
+All of it comes from your last 30 days. Revfloor does not know how your users would react to a new price or a limit, so
+it does not predict it. It changes nothing by itself. A payments file with `paid` has no plans, so there it suggests no
+new price for a plan.
 
 ## With LiteLLM
 
@@ -116,7 +142,8 @@ to a program that speaks MCP. In Claude Code:
 claude mcp add revfloor -- npx revfloor mcp --env-file .env
 ```
 
-Ask who you lose money on, what would be left at another price, or whom a limit would stop. It only reads: it cannot
+Ask what to change to earn more, who you lose money on, who pays without using the AI, what would be left at another
+price, or whom a limit would stop. It only reads: it cannot
 approve a query, change a price or set a limit. Users have numbers instead of ids unless you add `--ids`. Try it with
 `npx revfloor mcp --demo`.
 
@@ -140,6 +167,27 @@ scrape_configs:
 If Prometheus runs in a container or on another computer, add `--host 0.0.0.0`. Then anyone who can reach that address
 can read the amounts. At most 50 users have their own line, the ones you lose the most on. Without `--ids` the numbers
 follow that order, so "user 1" can be someone else tomorrow.
+
+To get an alert when somebody costs more than they pay, add a rule in Grafana on this query, with "is above 0" as the
+condition, and choose where Grafana writes to you:
+
+```
+revfloor_users{state="losing"}
+```
+
+`revfloor_paying_users_without_ai` counts the users who pay and used no AI. An alert on it works the same way.
+
+In Prometheus, the same rule for your Alertmanager is:
+
+```yaml
+groups:
+  - name: revfloor
+    rules:
+      - alert: UsersCostMoreThanTheyPay
+        expr: revfloor_users{state="losing"} > 0
+        annotations:
+          summary: "{{ $value }} users cost more than they pay"
+```
 
 Tested with Prometheus 3.17.0 and Grafana 13.4.1.
 

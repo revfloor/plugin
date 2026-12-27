@@ -8,7 +8,7 @@ import { costFile, parseCost, readCostFile } from '../src/cost-file.ts';
 import { lastDays } from '../src/http.ts';
 import { type Access, langfuse, readLangfuse } from '../src/langfuse.ts';
 import { numbersFrom, totals } from '../src/numbers.ts';
-import { spendReport } from '../src/spend.ts';
+import { match, spendReport } from '../src/spend.ts';
 import { readGateway, vercel } from '../src/vercel.ts';
 
 const folder = mkdtempSync(join(tmpdir(), 'revfloor-'));
@@ -214,6 +214,20 @@ describe('Langfuse', () => {
       ['ana', 'm', 1n],
       ['ben', 'mine', 1n],
       ['ben', '', 0n],
+    ]);
+  });
+
+  it('does not say that somebody with a call without a model used no AI', async () => {
+    server([chat('ana', 0, null)]);
+    const spending = await readLangfuse(access, ['ana', 'ben']);
+    const paid = new Map([
+      ['ana', 2000n],
+      ['ben', 2000n],
+    ]);
+    const { bills } = match(spending, paid, 15n);
+    expect(bills.map(({ user, usedAi }) => [user, usedAi])).toEqual([
+      ['ana', true],
+      ['ben', false],
     ]);
   });
 

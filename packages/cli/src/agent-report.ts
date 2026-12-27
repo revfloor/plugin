@@ -6,9 +6,10 @@ import { approve, isApproved } from './approval.ts';
 import { makeBills, type Settings } from './bill.ts';
 import { cleanQuery, describeTarget, QueryError, readRows, toUsage } from './database.ts';
 import type { Result } from './flow.ts';
-import { report } from './report.ts';
+import { ownPrices, report } from './report.ts';
 import { readSettings } from './settings.ts';
 import { plain } from './text.ts';
+import { listCommand } from './unused.ts';
 
 type Source = { text: string; sql: string; url: string; target: string };
 
@@ -101,6 +102,9 @@ export async function agentReport(
   return {
     outcome: 'report',
     users: bills.length,
-    text: report({ bills: shown, unknownModels }, settings),
+    text: report({ bills: shown, unknownModels }, settings, {
+      ...ownPrices,
+      list: listCommand({ envFile }),
+    }),
   };
 }

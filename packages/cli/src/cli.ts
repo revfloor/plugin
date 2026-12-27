@@ -19,6 +19,7 @@ import { report } from './report.ts';
 import { type SpendSource, spendReport } from './spend.ts';
 import { notice, send, telemetryOn } from './telemetry.ts';
 import { plain } from './text.ts';
+import { unusedReport } from './unused.ts';
 import { vercel } from './vercel.ts';
 
 const { version } = JSON.parse(
@@ -48,6 +49,11 @@ With another tool that knows what each user costs:
 
 They also take the plans from an approved revfloor.sql, without --paid.
 
+It also says what you can do: a limit or a price for each plan that loses money, and how many people
+pay without using the AI. To list those people as a CSV file:
+
+  npx revfloor unused --ids > people.csv   with the approved query, or a source as below
+
 For a coding agent, without questions:
 
   npx revfloor instructions   how to write the query
@@ -60,8 +66,8 @@ To ask from any program that speaks MCP, and to follow it in Grafana:
   npx revfloor metrics        give the numbers to Prometheus on 127.0.0.1:9464
   npx revfloor grafana        print a Grafana dashboard for those numbers
 
-Add --litellm, --langfuse, --vercel or --costs <file> to mcp or metrics to take the costs from
-there, and --demo for made-up users.
+Add --litellm, --langfuse, --vercel or --costs <file> to unused, mcp or metrics to take the costs
+from there, and --demo for made-up users.
 
 It asks Claude Code to write one query to revfloor.sql, lets you read it, and runs it on the
 PostgreSQL database in DATABASE_URL, read only. Plan prices go in revfloor.json.
@@ -100,6 +106,7 @@ const commands = [
   'langfuse',
   'vercel',
   'csv',
+  'unused',
   'mcp',
   'metrics',
   'grafana',
@@ -107,6 +114,9 @@ const commands = [
 type Command = (typeof commands)[number];
 /** The commands that keep running. */
 const isServer = (command?: Command) => command === 'mcp' || command === 'metrics';
+
+/** The commands that can take the costs from any source, or from the approved query. */
+const takesAny = (command?: Command) => isServer(command) || command === 'unused';
 
 /** The commands that take the costs from a tool that already has them. */
 const isSpend = (command?: Command) =>
@@ -119,16 +129,16 @@ function readArguments() {
   if (rest.length > 0 || (name && !command)) {
     throw new Error(`Unknown command: ${positionals.join(' ')}`);
   }
-  if (values.ids && command !== 'report' && !isSpend(command) && !isServer(command)) {
+  if (values.ids && command !== 'report' && !isSpend(command) && !takesAny(command)) {
     throw new Error(
-      '--ids works only with report, litellm, langfuse, vercel, csv, mcp and metrics.',
+      '--ids works only with report, litellm, langfuse, vercel, csv, unused, mcp and metrics.',
     );
   }
-  if ((values.litellm || values.langfuse || values.vercel) && !isServer(command)) {
-    throw new Error('--litellm, --langfuse and --vercel work only with mcp and metrics.');
+  if ((values.litellm || values.langfuse || values.vercel) && !takesAny(command)) {
+    throw new Error('--litellm, --langfuse and --vercel work only with unused, mcp and metrics.');
   }
-  if (values.costs && command !== 'csv' && !isServer(command)) {
-    throw new Error('--costs works only with csv, mcp and metrics.');
+  if (values.costs && command !== 'csv' && !takesAny(command)) {
+    throw new Error('--costs works only with csv, unused, mcp and metrics.');
   }
   if (command === 'csv' && !values.costs) {
     throw new Error('csv needs a file with the columns user_id and cost: add --costs <file>.');
@@ -144,7 +154,9 @@ function readArguments() {
     throw new Error('Choose one of --litellm, --langfuse, --vercel, --costs and --demo.');
   }
   if (values.paid && !spend) {
-    throw new Error('--paid works only with litellm, langfuse, vercel or csv.');
+    throw new Error(
+      '--paid works only with litellm, langfuse, vercel or csv, or an option for them.',
+    );
   }
   if (values.by && spend !== litellm) throw new Error('--by works only with litellm.');
   if ((values.port || values.host) && command !== 'metrics') {
@@ -154,8 +166,8 @@ function readArguments() {
   if (!Number.isInteger(port) || port < 0 || port > 65_535) {
     throw new Error('--port takes a number up to 65535.');
   }
-  if (values.demo && command && !isServer(command)) {
-    throw new Error('--demo works alone, or with mcp and metrics.');
+  if (values.demo && command && !takesAny(command)) {
+    throw new Error('--demo works alone, or with unused, mcp and metrics.');
   }
   const by = values.by ?? 'user';
   if (by !== 'user' && by !== 'customer') throw new Error('--by takes user or customer.');
@@ -190,7 +202,7 @@ async function interactive(): Promise<Result> {
 async function forAgent(run: () => Promise<Result> | Result): Promise<Result> {
   try {
     const result = await run();
-    console.log(result.text);
+    if (result.text) console.log(result.text);
     return result;
   } catch (error) {
     if (error instanceof Cancelled) return { outcome: 'cancelled' };
@@ -246,7 +258,15 @@ async function main(): Promise<number> {
   if (telemetryOn()) console.error(`${notice}\n`);
 
   let result: Result;
-  if (args.demo) {
+  if (args.command === 'unused') {
+    const ids = args.ids || Boolean(process.stdin.isTTY && process.stdout.isTTY);
+    const read = numbersFrom(process.cwd(), { ...args, ids, envFile: args['env-file'] });
+    result = await forAgent(async () => {
+      const { note, ...found } = unusedReport(await read());
+      console.error(note);
+      return found;
+    });
+  } else if (args.demo) {
     const text = report(makeBills(demoUsage, demoSettings), demoSettings);
     console.log(`\n${intro(version)}\n\nMade-up users\n\n${text}`);
     result = { outcome: 'demo' };

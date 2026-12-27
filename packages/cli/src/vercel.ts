@@ -51,6 +51,7 @@ export async function readGateway(key: string): Promise<Spending> {
 
 export const vercel: SpendSource = {
   name: NAME,
+  flag: '--vercel',
   read: (folder, { envFile }) => readGateway(readAddress('AI_GATEWAY_API_KEY', folder, envFile)),
   idAs: () => 'Send your own id as "user" with each request',
   noPrice: `${NAME} reported $0 for`,

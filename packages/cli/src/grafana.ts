@@ -32,8 +32,16 @@ function panel(
 }
 
 // An instant query shows a number after the first reading, however long the period on screen is.
-const stat = (id: number, title: string, x: number, expr: string, color: string, unit: string) =>
-  panel(id, 'stat', title, { x, y: 0, w: 6, h: 5 }, [{ expr, instant: true }], {
+const stat = (
+  id: number,
+  title: string,
+  x: number,
+  expr: string,
+  color: string,
+  unit: string,
+  w = 5,
+) =>
+  panel(id, 'stat', title, { x, y: 0, w, h: 5 }, [{ expr, instant: true }], {
     fieldConfig: {
       defaults: { unit, decimals: unit === 'currencyUSD' ? 2 : 0, color: fixed(color) },
       overrides: [],
@@ -71,9 +79,10 @@ export const dashboard = {
   refresh: '5m',
   panels: [
     stat(1, 'You keep, 30 days', 0, 'revfloor_left_dollars', amber, 'currencyUSD'),
-    stat(2, 'AI, 30 days', 6, 'revfloor_ai_cost_dollars', stone, 'currencyUSD'),
-    stat(3, 'You lose, 30 days', 12, 'revfloor_lost_dollars', vermilion, 'currencyUSD'),
-    stat(4, 'Users you lose money on', 18, 'revfloor_users{state="losing"}', vermilion, 'none'),
+    stat(2, 'AI, 30 days', 5, 'revfloor_ai_cost_dollars', stone, 'currencyUSD'),
+    stat(3, 'You lose, 30 days', 10, 'revfloor_lost_dollars', vermilion, 'currencyUSD'),
+    stat(4, 'Users you lose money on', 15, 'revfloor_users{state="losing"}', vermilion, 'none'),
+    stat(7, 'Pay but use no AI', 20, 'revfloor_paying_users_without_ai', stone, 'none', 4),
     panel(
       5,
       'timeseries',

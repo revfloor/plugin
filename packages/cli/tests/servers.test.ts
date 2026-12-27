@@ -56,9 +56,15 @@ describe('MCP', () => {
     return { text: first?.text ?? '', failed: result.isError === true };
   };
 
-  it('offers three tools, all read only', async () => {
+  it('offers five tools, all read only', async () => {
     const { tools } = await client.listTools();
-    expect(tools.map(({ name }) => name)).toEqual(['users_costing_more', 'try_price', 'try_limit']);
+    expect(tools.map(({ name }) => name)).toEqual([
+      'users_costing_more',
+      'suggest_changes',
+      'users_without_ai',
+      'try_price',
+      'try_limit',
+    ]);
     for (const tool of tools) expect(tool.annotations?.readOnlyHint).toBe(true);
   });
 
@@ -70,8 +76,22 @@ describe('MCP', () => {
     expect((await ask('try_price', { plan: 'pro', price: '125' })).text).toContain(
       '$1,727.32, now $1,217.32',
     );
+    expect((await ask('try_price', { plan: 'pro', price: '90' })).text).toContain(
+      'To keep as much as today, you need 5 more average users.',
+    );
     expect((await ask('try_limit', { limit: '85' })).text).toBe(
       'A limit of $85.00 of AI a month would stop 3 of 24 paying users and save $107.67.',
+    );
+  });
+
+  it('suggests what to change, apart from the list of users', async () => {
+    const { text } = await ask('suggest_changes');
+    expect(text).toContain('1. Limit the AI of each user on pro to $85.00 a month');
+    expect(text).toContain('3. Raise pro from $100.00 to $106.00');
+    expect(text).toContain('Estimate from list prices');
+    expect((await ask('users_costing_more')).text).not.toContain('Raise pro');
+    expect((await ask('users_without_ai')).text).toBe(
+      '0 of 24 paying users used no AI in the last 30 days.',
     );
   });
 
@@ -94,6 +114,7 @@ describe('Prometheus', () => {
       settings: demoSettings,
       who: 'user',
       source: ownPrices,
+      named: true,
     };
   };
 

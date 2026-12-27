@@ -68,6 +68,7 @@ function budgets(payments: Payment[], { plans, storeFee }: Settings, by: By): st
 
 export const litellm: SpendSource = {
   name: 'LiteLLM',
+  flag: '--litellm',
   read: (folder, { envFile, by }) =>
     readSpending(readAddress('LITELLM_DATABASE_URL', folder, envFile), by),
   idAs: (by) =>

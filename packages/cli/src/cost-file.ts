@@ -49,6 +49,7 @@ export function readCostFile(text: string): Spending {
 
 export const costFile = (file: string): SpendSource => ({
   name: 'Your costs file',
+  flag: `--costs ${/^[\w./-]+$/.test(file) ? file : '<file>'}`,
   read: async (folder) => readCostFile(readFileSync(resolve(folder, file), 'utf8')),
   idAs: () => 'Put your own id in the user_id column',
   noPrice: 'the costs file has $0 for',

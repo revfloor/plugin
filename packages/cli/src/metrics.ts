@@ -1,5 +1,6 @@
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { withoutAi } from './advice.ts';
 import { type Numbers, type ReadNumbers, totals } from './numbers.ts';
 import { plain } from './text.ts';
 
@@ -39,6 +40,9 @@ export function metrics(numbers: Numbers): string {
       ['{state="losing"}', below.length],
       ['{state="covered"}', bills.length - below.length - free],
       ['{state="free"}', free],
+    ]),
+    gauge('paying_users_without_ai', 'Users who pay and used no AI in the last 30 days.', [
+      ['', withoutAi(bills).length],
     ]),
     gauge('users_not_fully_priced', 'Users whose real cost is higher than shown.', [
       ['', incomplete],

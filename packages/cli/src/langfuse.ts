@@ -94,7 +94,14 @@ export async function readLangfuse(access: Access, users: string[]): Promise<Spe
     total += pico;
     if (typeof userId !== 'string' || userId === '') continue;
     const name = typeof model === 'string' ? model : '';
-    spend.push({ user: userId, model: name, pico, calls: name ? BigInt(Number(calls) || 0) : 0n });
+    // Without a model name it can be a step or a call. Either way they were there.
+    spend.push({
+      user: userId,
+      model: name,
+      pico,
+      calls: name ? BigInt(Number(calls) || 0) : 0n,
+      used: true,
+    });
   }
   return { rows: spend, total, partial };
 }
@@ -114,6 +121,7 @@ function readAccess(folder: string, envFile?: string): Access {
 
 export const langfuse: SpendSource = {
   name: NAME,
+  flag: '--langfuse',
   read: (folder, { envFile }, users) => readLangfuse(readAccess(folder, envFile), users),
   idAs: () => 'Set your own id as the userId of each trace',
   noPrice: 'Langfuse has no price for',

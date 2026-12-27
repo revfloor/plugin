@@ -6,6 +6,8 @@ import { styleText } from 'node:util';
  */
 export const plain = (text: string) => text.replace(/(?![\n\t])[\p{Cc}\p{Cf}]/gu, '?');
 
+export const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
 /** Breaks long lines between words, leaving room for the frame on the left. */
 export function wrap(text: string): string {
   const width = Math.min(process.stdout.columns || 80, 90) - 6;

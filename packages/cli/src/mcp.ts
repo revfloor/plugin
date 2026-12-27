@@ -1,9 +1,15 @@
 import { type CallToolResult, McpServer } from '@modelcontextprotocol/server';
 import { serveStdio } from '@modelcontextprotocol/server/stdio';
 import * as z from 'zod';
+import { advise, joining, leftAt, staying, withoutAi } from './advice.ts';
 import { formatCents, parsePrice } from './bill.ts';
 import { atLimit, type Numbers, type ReadNumbers, reportOf, totals } from './numbers.ts';
-import { plain } from './text.ts';
+import { adviceText } from './report.ts';
+import { count, plain } from './text.ts';
+import { unusedLine } from './unused.ts';
+
+/** How many people one answer lists. */
+const MAX_LISTED = 100;
 
 const amount = (what: string) =>
   z.string().max(12).describe(`${what}, in US dollars, such as "25" or "24.99"`);
@@ -13,8 +19,6 @@ function cents(text: string): bigint {
   if (value === undefined) throw new Error('The amount should look like 25 or 24.99.');
   return value;
 }
-
-const people = (count: number, who: string) => `${count} ${who}${count === 1 ? '' : 's'}`;
 
 /** Says it when some costs are missing, so nobody takes the answer for the whole truth. */
 const caveat = (numbers: Numbers) => {
@@ -33,13 +37,13 @@ async function answer(write: () => Promise<string[]>): Promise<CallToolResult> {
   }
 }
 
-/** Three questions, all read only. None of them can approve a query or change a price or a limit. */
+/** Five questions, all read only. None of them can approve a query or change a price or a limit. */
 export function mcpServer(read: ReadNumbers, version: string): McpServer {
   const server = new McpServer(
     { name: 'revfloor', version },
     {
       instructions:
-        'Revfloor compares what each user of an app paid in the last 30 days with what their AI cost. Amounts are estimates in US dollars. It only reads: it changes no price and sets no limit.',
+        'Revfloor compares what each user of an app paid in the last 30 days with what their AI cost. Amounts are estimates in US dollars. It only reads: it changes no price and sets no limit. When someone asks how to earn more or what to change, start with suggest_changes, then compare other prices and limits with try_price and try_limit.',
     },
   );
   const annotations = { readOnlyHint: true, idempotentHint: true, openWorldHint: false };
@@ -62,6 +66,53 @@ export function mcpServer(read: ReadNumbers, version: string): McpServer {
   );
 
   server.registerTool(
+    'suggest_changes',
+    {
+      title: 'What to change to keep more',
+      description:
+        'Suggests what to do about the numbers of the last 30 days: a limit or a price for each plan that loses money, how many users could leave before it stops paying off, and how many people pay without using the AI. It changes nothing.',
+      annotations,
+    },
+    () =>
+      answer(async () => {
+        const numbers = await read();
+        const advice = advise({ ...numbers.source, ...numbers });
+        return advice.length > 0
+          ? [adviceText(advice), '', ...caveat(numbers), numbers.source.estimate]
+          : [
+              `No paying ${numbers.who} costs more than they pay, so there is nothing to fix. To see what another price would leave, use try_price.`,
+              ...caveat(numbers),
+            ];
+      }),
+  );
+
+  server.registerTool(
+    'users_without_ai',
+    {
+      title: 'Who pays and does not use the AI',
+      description:
+        'Counts the users who paid in the last 30 days and used no AI, and lists them when the server was started with --ids.',
+      annotations,
+    },
+    () =>
+      answer(async () => {
+        const numbers = await read();
+        const { bills, named, source } = numbers;
+        const users = withoutAi(bills);
+        const shown = users.slice(0, MAX_LISTED);
+        return [
+          unusedLine(numbers),
+          ...(users.length === 0
+            ? []
+            : named
+              ? shown.map(({ user, paid }) => `- ${plain(user)}, paid ${formatCents(paid)}`)
+              : [`Their ids are hidden. A person can list them in a terminal: ${source.list}`]),
+          ...(named && users.length > MAX_LISTED ? [`and ${users.length - MAX_LISTED} more`] : []),
+        ];
+      }),
+  );
+
+  server.registerTool(
     'try_price',
     {
       title: 'Try another price',
@@ -78,10 +129,15 @@ export function mcpServer(read: ReadNumbers, version: string): McpServer {
         const tried = cents(price);
         const [now, then] = await Promise.all([read(), read({ [plan]: tried })]);
         const [before, after] = [totals(now), totals(then)];
+        const { storeFee, plans } = now.settings;
+        const users = now.bills.filter((bill) => bill.paid > 0n && bill.plan === plan);
+        const [kept, keeps] = [plans[plan] ?? 0n, tried].map((at) => leftAt(users, at, storeFee));
         return [
           `With ${plain(plan)} at ${formatCents(tried)} a month, if everybody stays:`,
           `- left after fees and AI: ${formatCents(after.left)}, now ${formatCents(before.left)}`,
-          `- costing more than they pay: ${people(after.below.length, then.who)}, now ${before.below.length}`,
+          `- costing more than they pay: ${count(after.below.length, then.who)}, now ${before.below.length}`,
+          ...staying(users.length, kept ?? 0n, keeps ?? 0n, now.who),
+          ...joining(users.length, kept ?? 0n, keeps ?? 0n, now.who),
           ...caveat(now),
         ];
       }),
@@ -102,7 +158,7 @@ export function mcpServer(read: ReadNumbers, version: string): McpServer {
         const numbers = await read();
         const { stopped, saved, of } = atLimit(numbers.bills, most);
         return [
-          `A limit of ${formatCents(most)} of AI a month would stop ${stopped} of ${people(of, `paying ${numbers.who}`)} and save ${formatCents(saved)}.`,
+          `A limit of ${formatCents(most)} of AI a month would stop ${stopped} of ${count(of, `paying ${numbers.who}`)} and save ${formatCents(saved)}.`,
           ...caveat(numbers),
         ];
       }),

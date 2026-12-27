@@ -1,6 +1,6 @@
 ---
 name: revfloor
-description: Finds which users of this app cost more in AI calls and store fees than they pay. Use it to set up Revfloor, or when someone asks which users lose money, what a user costs, how much margin a plan leaves, or what free users cost.
+description: Finds which users of this app cost more in AI calls and store fees than they pay. Use it to set up Revfloor, or when someone asks which users lose money, what a user costs, how much margin a plan leaves, what free users cost, which price or limit to try, or who pays without using the AI.
 ---
 
 # Revfloor
@@ -59,7 +59,15 @@ Run `npx --yes revfloor report`.
 - Use the amounts as printed. Do not add, round or project them.
 - Say that it is an estimate from list prices for the last 30 days.
 - `>` and `<` mark users with AI use that could not be priced. Their real cost is higher.
-- Do not suggest limits, prices or code changes unless the developer asks.
+- "What you can do" lists a limit, a price or a message to send. Give it as what the last 30 days would have looked like.
+  It does not know who would leave, so say how many users can leave before the change stops paying off. Do not promise a
+  result, and do not make up other prices. For another price or limit, use `try_price` and `try_limit` of the MCP server
+  if it is there.
+- Do not change prices, limits or code unless the developer asks.
+
+For who pays and does not use the AI, run `npx --yes revfloor unused`, with the options of the source: `--litellm`,
+`--langfuse`, `--vercel` or `--costs <file>`, and `--paid <file>`. It counts them. The developer can save the list from their own
+terminal with `npx revfloor unused --ids > people.csv`, so that the ids stay on their computer.
 
 ## User ids
 
