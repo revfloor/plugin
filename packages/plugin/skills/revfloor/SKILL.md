@@ -7,6 +7,38 @@ description: Finds which users of this app cost more in AI calls and store fees 
 
 If `revfloor.sql` exists in the project folder, go to "Answer". If not, set it up first.
 
+## With LiteLLM
+
+If the app calls AI through a LiteLLM proxy, the proxy may already have the cost of each user.
+
+1. Check in the code that each request sends the app's own user id: `user` in the body, or the header
+   `x-litellm-end-user-id`. For an app sold to companies, look for `x-litellm-customer-org-alias`. If the
+   id is missing, say so and offer to add it on a new branch. Costs from before that stay without a user.
+2. Use the payments the developer has: a file with `user_id` and `paid` or `plan`, or a query in
+   `revfloor.sql` that returns `user_id` and `plan`. The ids must be the ones LiteLLM gets. A query needs
+   `npx --yes revfloor approve`, as in "Set up".
+3. Run `npx --yes revfloor litellm`, with `--paid <file>` for a file and `--by customer` if the app sends
+   `x-litellm-customer-org-alias`. If the app sends a company's id as `user`, leave `--by` out and call the column
+   of the file `customer_id`.
+   It reads the proxy's database from `LITELLM_DATABASE_URL`, or from `--env-file <path>`.
+
+Then follow "Answer". The costs are the spend LiteLLM saved, not our list prices.
+
+## With another tool
+
+If the app sends its AI calls to Langfuse, check in the code that each trace gets the app's own user id as `userId`. If it
+does not, say so and offer to add it on a new branch. Then run `npx --yes revfloor langfuse --paid <file>`. It reads
+`LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` and `LANGFUSE_BASE_URL`, or takes them from `--env-file <path>`.
+
+If the developer can export what each user cost from another tool, use a file with `user_id` and `cost`, in US dollars for
+the last 30 days: `npx --yes revfloor csv --costs <file> --paid <file>`. Do not work out costs yourself to fill it.
+
+If the app calls AI through Vercel AI Gateway and sends `user` with each request, run `npx --yes revfloor vercel --paid
+<file>`. It reads `AI_GATEWAY_API_KEY`, or takes it from `--env-file <path>`. The report needs a Pro or Enterprise plan,
+and Vercel charges for each one, so do not run it in a loop.
+
+Payments and ids work as with LiteLLM. Then follow "Answer".
+
 ## Set up
 
 1. Run `npx --yes revfloor instructions` and follow it. It says how to find where the app stores AI

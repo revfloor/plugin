@@ -18,6 +18,131 @@ npx revfloor          # your own data
 If your app does not store who made each AI call, it says so and offers to have Claude Code add it on a
 new branch.
 
+## With LiteLLM
+
+If your app calls AI through a [LiteLLM](https://docs.litellm.ai) proxy with a database, the proxy already saves
+the `spend` of each user. It needs your own user id in the `user` field of every request. Then:
+
+```
+export LITELLM_DATABASE_URL=postgresql://…   # the database of the proxy
+npx revfloor litellm --paid paid.csv
+```
+
+LiteLLM does not know what people pay. That comes from one of two places:
+
+- **A CSV file** with the columns `user_id` and `paid`, or `user_id` and `plan`. `paid` is in US dollars for the
+  last 30 days. A user can have several lines, and a refund is a negative amount. Exports from Stripe or a store
+  need these column names first.
+- **Your database.** Without `--paid`, it runs the query in `revfloor.sql` that you approved with
+  `npx revfloor approve`. Only `user_id` and `plan` are read.
+
+The ids must be the same on both sides. The report names what it could not place: spend without a user, users
+who are not in your payments, and models that LiteLLM saved at $0 because it has no price for them. With plans,
+it also prints the highest monthly `max_budget` that keeps a user from costing more than they pay. It does not
+set it.
+
+**If your customers are companies**, send the id of the company as `user` and put their monthly fees in a CSV
+file with the columns `customer_id` and `paid`, in US dollars. Set the store fee to 0 if you send invoices. If `user` already holds a person, use the customer
+organizations of LiteLLM 1.111 or later and add `--by customer`. Without a LiteLLM Enterprise license you can create
+[up to 5](https://docs.litellm.ai/docs/proxy/customer_management/track-customer-spend).
+A `cost_margin_config` in LiteLLM is part of `spend`, so it counts as a cost here.
+
+Tested with LiteLLM 1.115.0.
+
+## With another tool
+
+**Langfuse.** If your app sends its AI calls to [Langfuse](https://langfuse.com/docs) with your own user id as `userId`, it
+already has the cost of each user:
+
+```
+export LANGFUSE_PUBLIC_KEY=… LANGFUSE_SECRET_KEY=…
+export LANGFUSE_BASE_URL=https://cloud.langfuse.com   # your region, or your own server
+npx revfloor langfuse --paid paid.csv
+```
+
+It reads the costs Langfuse has, sent by your app or worked out from its model prices, and names the models it has no
+price for. A server of your own needs Langfuse 4. Most apps need one request for each report. Above 1,000 pairs of user
+and model it asks again for every 100 users in your payments, and the users who are not there are counted as "at least".
+The free plan of Langfuse Cloud allows
+[100 requests a day](https://langfuse.com/faq/all/api-limits), so with `metrics` read it once an hour.
+
+Tested with Langfuse 4.106.0 on our own server, also with calls from the Vercel AI SDK 7.1.21. On Langfuse Cloud we only
+checked that it refuses a wrong key.
+
+**A CSV file.** If something else knows what each user costs, export it to a CSV file with the columns `user_id` and `cost`:
+
+```
+npx revfloor csv --costs costs.csv --paid paid.csv
+```
+
+`cost` is in US dollars for the last 30 days, which the command cannot check. A user can have several lines. Write
+decimals with a dot, or with a comma if the columns are separated by semicolons. An amount with a separator for
+thousands is refused. A `model` column is optional: with it, a model that always costs $0 is named instead of counted
+as free. A line without an id counts as spend of nobody.
+
+**Vercel AI Gateway** has a
+[report](https://vercel.com/docs/ai-gateway/observability-and-spend/custom-reporting) of the cost of each user, if you send your own id as `user` with each request:
+
+```
+export AI_GATEWAY_API_KEY=…
+npx revfloor vercel --paid paid.csv
+```
+
+It takes what Vercel charged. Calls with your own provider keys are charged $0 there, so for those it takes Vercel's
+market price. The report needs a Pro or Enterprise plan. Each run asks for it three times, and Vercel charges for that.
+Built from Vercel's documentation. **Not tried yet with a real account.**
+
+Payments work as with LiteLLM. For companies, call the column of the payments file `customer_id`.
+
+## Supabase
+
+Copy the address from "Connect" into `DATABASE_URL`. The direct connection works, and so does the pooler.
+
+- **A read-only user** needs `BYPASSRLS`, because tables on Supabase usually have row level security. Without it the
+  command stops, instead of reporting on the few rows it can see.
+- **An encrypted connection** needs Supabase's [certificate](https://supabase.com/docs/guides/platform/ssl-enforcement).
+  Download it and add `?sslmode=verify-full&sslrootcert=<file>` to the address. Without `sslmode`, the driver does not
+  encrypt.
+
+Tested with Supabase's own PostgreSQL 17.12 and Supavisor 2.10.6 images on one computer, not with a hosted project.
+
+## Ask over MCP
+
+Approve your query once with `npx revfloor approve`, or add `--litellm`, `--langfuse`, `--vercel` or `--costs costs.csv` to take the
+costs from there. Then add the server
+to a program that speaks MCP. In Claude Code:
+
+```
+claude mcp add revfloor -- npx revfloor mcp --env-file .env
+```
+
+Ask who you lose money on, what would be left at another price, or whom a limit would stop. It only reads: it cannot
+approve a query, change a price or set a limit. Users have numbers instead of ids unless you add `--ids`. Try it with
+`npx revfloor mcp --demo`.
+
+## Follow it in Grafana
+
+```
+npx revfloor metrics                              # keeps running, on 127.0.0.1:9464
+npx revfloor grafana > revfloor-dashboard.json    # import this file in Grafana
+```
+
+Let your Prometheus read it:
+
+```yaml
+scrape_configs:
+  - job_name: revfloor
+    scrape_interval: 5m
+    static_configs:
+      - targets: ["localhost:9464"]
+```
+
+If Prometheus runs in a container or on another computer, add `--host 0.0.0.0`. Then anyone who can reach that address
+can read the amounts. At most 50 users have their own line, the ones you lose the most on. Without `--ids` the numbers
+follow that order, so "user 1" can be someone else tomorrow.
+
+Tested with Prometheus 3.17.0 and Grafana 13.4.1.
+
 ## Use it from Claude Code or Codex
 
 The [plugin](../plugin/README.md) does the same from a chat. It uses three commands that ask nothing:
@@ -53,7 +178,7 @@ permissions, and only its instructions tell it to leave `.env` files alone.
 
 ## What the numbers leave out
 
-The result is an estimate for the last 30 days. It uses list prices from
+The result is an estimate for the last 30 days. With LiteLLM, Langfuse, Vercel or a costs file, the costs are the ones you already have. Otherwise it uses list prices from
 [LiteLLM](https://github.com/BerriAI/litellm) (MIT) and ignores discounts, refunds, currencies and the
 higher prices some models have for long prompts. A model without a list price is named, not counted.
 

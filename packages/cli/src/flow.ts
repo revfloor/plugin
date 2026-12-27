@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import * as ui from '@clack/prompts';
 import { addLogging, findUsage, instructions, loggingBranch, loggingPrompt } from './agent.ts';
 import { approve } from './approval.ts';
-import { formatCents, makeBills, parsePrice, type Settings, type Usage } from './bill.ts';
+import { formatCents, makeBills, parsePrice, type Settings } from './bill.ts';
 import { cleanQuery, describeTarget, readUsage } from './database.ts';
 import { findProgram } from './program.ts';
 import { report } from './report.ts';
@@ -95,7 +95,11 @@ function startLogging(claude: string, folder: string) {
   }
 }
 
-async function askSettings(folder: string, usage: Usage[]): Promise<Settings> {
+export async function askSettings(
+  folder: string,
+  usage: { plan: string | null }[],
+  usualFee = '15',
+): Promise<Settings> {
   const file = join(folder, 'revfloor.json');
   const saved = readSettings(file);
   const plans = { ...saved?.plans };
@@ -128,8 +132,8 @@ async function askSettings(folder: string, usage: Usage[]): Promise<Settings> {
   if (storeFee === undefined) {
     const text = answered(
       await ui.text({
-        message: 'What percentage does the store take?',
-        initialValue: '15',
+        message: 'What percentage does the store take? Write 0 if you send invoices.',
+        initialValue: usualFee,
         validate: (value) =>
           /^\d{1,2}$/.test(value ?? '') ? undefined : 'Write a whole number, such as 15',
       }),

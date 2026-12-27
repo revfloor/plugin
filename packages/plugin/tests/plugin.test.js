@@ -47,8 +47,19 @@ it.each([
   'HOME=/tmp npx --yes revfloor approve',
   'npx --yes revfloor approve --sha256 abc',
   'npx --yes revfloor report --ids > ids.txt',
+  'npx --yes revfloor litellm --ids > ids.txt',
+  'npx --yes revfloor csv --costs $(cat x) --ids',
 ])('refuses what a person could not judge: %s', (command) => {
   expect(decision(command).permissionDecision).toBe('deny');
+});
+
+it.each([
+  'litellm --paid data/paid.csv --by customer --ids',
+  'langfuse --paid data/paid.csv --env-file .env --ids',
+  'vercel --paid data/paid.csv --env-file .env --ids',
+  'csv --costs data/costs.csv --paid data/paid.csv --ids',
+])('asks before real user ids from another tool go into the chat: %s', (command) => {
+  expect(decision(`npx --yes revfloor ${command}`).permissionDecision).toBe('ask');
 });
 
 it('asks before real user ids go into the chat', () => {

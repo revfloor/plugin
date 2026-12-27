@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
+import pg from 'pg';
 import { describe, expect, it } from 'vitest';
 import { addLogging, loggingBranch, readFinding, readOnlyArgs } from '../src/agent.ts';
 import { cleanQuery, describeTarget, readUsage, toUsage } from '../src/database.ts';
@@ -192,5 +193,25 @@ describe.skipIf(!url)('on a real PostgreSQL', () => {
     await expect(run(sql)).rejects.toThrow();
     const check = good.replace('5 AS', "(to_regclass('revfloor_test') IS NOT NULL)::int AS");
     expect((await run(check))[0]?.input).toBe(0n);
+  });
+
+  it('says so when the database user cannot see all the rows', async () => {
+    const client = new pg.Client({ connectionString: url });
+    await client.connect();
+    const drop = 'DROP TABLE IF EXISTS revfloor_rls; DROP ROLE IF EXISTS revfloor_reader';
+    try {
+      await client.query(`${drop}; CREATE ROLE revfloor_reader LOGIN PASSWORD 'reader';
+        CREATE TABLE revfloor_rls (id int); ALTER TABLE revfloor_rls ENABLE ROW LEVEL SECURITY;
+        GRANT SELECT ON revfloor_rls TO revfloor_reader`);
+      const reader = new URL(url ?? '');
+      // A pooler puts the name of the project after a dot.
+      reader.username = reader.username.replace(/^[^.]+/, 'revfloor_reader');
+      reader.password = 'reader';
+      await expect(readUsage(reader.href, 'SELECT * FROM revfloor_rls')).rejects.toThrow(
+        'cannot see all the rows',
+      );
+    } finally {
+      await client.query(drop).finally(() => client.end());
+    }
   });
 });

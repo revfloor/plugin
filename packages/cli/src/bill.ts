@@ -25,6 +25,8 @@ export type Bill = {
   user: string;
   paid: bigint;
   cost: bigint;
+  /** The AI part of the cost, in pico-dollars, to add up users who cost less than a cent. */
+  pico: bigint;
   left: bigint;
   complete: boolean;
 };
@@ -38,7 +40,7 @@ const prices: Record<string, Price | undefined> = list.models;
 
 // $1 per million tokens is 1,000,000 pico-dollars per token, so small prices stay whole numbers.
 const perToken = (dollarsPerMillion: number) => BigInt(Math.round(dollarsPerMillion * 1e6));
-const PICO_PER_CENT = 10_000_000_000n;
+export const PICO_PER_CENT = 10_000_000_000n;
 
 /** Finds the list price of a model. It never guesses: a model that is not listed has no price. */
 export function findPrice(model: string): Price | undefined {
@@ -80,14 +82,31 @@ export function makeBills(rows: Usage[], settings: Settings): Bills {
       row.cacheWrite * perToken(price.cacheWrite) +
       row.output * perToken(price.output);
   }
-  const bills = [...users].map(([user, { paid, pico, complete }]) => {
-    const fee = (paid * settings.storeFee + 50n) / 100n;
-    const cost = fee + (pico + PICO_PER_CENT / 2n) / PICO_PER_CENT;
-    return { user, paid, cost, left: paid - cost, complete };
-  });
-  bills.sort((a, b) => (a.left < b.left ? -1 : a.left > b.left ? 1 : 0));
-  return { bills, unknownModels };
+  const bills = [...users].map(([user, { paid, pico, complete }]) =>
+    makeBill(user, paid, pico, complete, settings.storeFee),
+  );
+  return { bills: worstFirst(bills), unknownModels };
 }
+
+/** What the store keeps. Someone who got all their money back has no fee. */
+export const feeOf = (paid: bigint, storeFee: bigint) =>
+  paid > 0n ? (paid * storeFee + 50n) / 100n : 0n;
+
+export const toCents = (pico: bigint) => (pico + PICO_PER_CENT / 2n) / PICO_PER_CENT;
+
+export function makeBill(
+  user: string,
+  paid: bigint,
+  pico: bigint,
+  complete: boolean,
+  storeFee: bigint,
+): Bill {
+  const cost = feeOf(paid, storeFee) + toCents(pico);
+  return { user, paid, cost, pico, left: paid - cost, complete };
+}
+
+export const worstFirst = (bills: Bill[]) =>
+  bills.sort((a, b) => (a.left < b.left ? -1 : a.left > b.left ? 1 : 0));
 
 /** Reads "19.99" as cents. Returns undefined for anything that is not a price. */
 export function parsePrice(text: string): bigint | undefined {

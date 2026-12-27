@@ -1,6 +1,6 @@
 {
   "name": "revfloor",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "See which users of your app cost more than they pay.",
   "license": "MIT",
   "repository": {
@@ -26,10 +26,13 @@
   },
   "dependencies": {
     "@clack/prompts": "1.9.0",
+    "@modelcontextprotocol/server": "2.6.0",
     "pg": "8.23.1",
-    "pg-connection-string": "2.14.1"
+    "pg-connection-string": "2.14.1",
+    "zod": "4.6.7"
   },
   "devDependencies": {
+    "@modelcontextprotocol/client": "2.6.0",
     "@types/node": "22.20.8",
     "@types/pg": "8.23.1",
     "vitest": "5.1.2"

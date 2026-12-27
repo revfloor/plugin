@@ -28,56 +28,64 @@ describe('findPrice', () => {
   );
 });
 
+const settings = { plans: { pro: 2000n }, storeFee: 15n };
+
 describe('makeBills', () => {
   it('adds up the models of one user before it rounds', () => {
     const rows = [row({ input: 2_000n }), row({ model: 'gpt-6.1-terra', input: 2_000n })];
     // 0.4 and 0.2 cents: each alone rounds to nothing.
-    expect(makeBills(rows, demoSettings).bills[0]?.cost).toBe(301n);
+    expect(makeBills(rows, settings).bills[0]?.cost).toBe(301n);
   });
 
   it('charges cache writes and reads at their own price', () => {
     const rows = [row({ cached: 1_000_000n, cacheWrite: 1_000_000n })];
-    expect(makeBills(rows, demoSettings).bills[0]?.cost).toBe(300n + 10n + 250n);
+    expect(makeBills(rows, settings).bills[0]?.cost).toBe(300n + 10n + 250n);
   });
 
   it('reports a model without a price instead of counting it as free', () => {
-    const result = makeBills([row({ model: 'my-model', input: 5n })], demoSettings);
-    const text = report(result, demoSettings);
+    const result = makeBills([row({ model: 'my-model', input: 5n })], settings);
+    const text = report(result, settings);
     expect(text).toContain('no list price for my-model');
     expect(text).toMatch(/>\$3\.00 +<\$17\.00/);
     expect(text).not.toContain('No paying user is below the floor');
   });
 
   it('does not call a user profitable when token counts are missing', () => {
-    const text = report(makeBills([row({ complete: false })], demoSettings), demoSettings);
+    const text = report(makeBills([row({ complete: false })], settings), settings);
     expect(text).toContain('some may be below the');
     expect(text).toContain('calls stored without token counts');
   });
 
   it('refuses a user with two plans', () => {
-    const settings = { plans: { pro: 2000n, max: 5000n }, storeFee: 15n };
-    expect(() => makeBills([row({}), row({ plan: 'max' })], settings)).toThrow(
-      'more than one plan',
-    );
+    const two = { plans: { pro: 2000n, max: 5000n }, storeFee: 15n };
+    expect(() => makeBills([row({}), row({ plan: 'max' })], two)).toThrow('more than one plan');
   });
 });
 
 describe('report', () => {
   it('prints the example of the landing page', () => {
     const text = report(makeBills(demoUsage, demoSettings), demoSettings);
-    expect(text).toMatch(/user_214d +\$20\.00 +\$34\.40 +-\$14\.40/);
-    expect(text).toContain('3 users lose you $21.61 a month.');
+    expect(text).toMatch(/user_214d +\$100\.00 +\$172\.00 +-\$72\.00/);
+    expect(text).toContain('3 users lose you $107.67 a month.');
   });
 
   it('counts free users apart', () => {
     const rows = [row({ user: 'free', plan: null, input: 1_000_000n }), row({ user: 'paying' })];
-    const text = report(makeBills(rows, demoSettings), demoSettings);
+    const text = report(makeBills(rows, settings), settings);
     expect(text).toContain('No paying user is below the floor');
     expect(text).toContain('1 free user costs you $2.00 a month.');
   });
 
+  it('adds up free users who each cost less than half a cent', () => {
+    const rows = Array.from({ length: 1000 }, (_, i) =>
+      row({ user: `free ${i}`, plan: null, input: 1_500n }),
+    );
+    const text = report(makeBills(rows, settings), settings);
+    expect(text).toContain('1000 free users cost you $3.00 a month.');
+  });
+
   it('keeps control characters out of the terminal', () => {
-    const text = report(makeBills([row({ user: 'a\u001b[2Jb' })], demoSettings), demoSettings);
+    const text = report(makeBills([row({ user: 'a\u001b[2Jb' })], settings), settings);
     expect(text).not.toContain('\u001b');
   });
 });

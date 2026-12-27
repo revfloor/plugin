@@ -23,7 +23,8 @@ codex plugin add revfloor@revfloor
 
 Then: "Set up Revfloor, then tell me which users cost me money."
 
-It works with PostgreSQL. A person approves the query before it runs, and it runs read only.
+It works with PostgreSQL, Supabase included. A person approves the query before it runs, and it runs read only. If LiteLLM,
+Langfuse or another tool already knows what each user costs, it can take the costs from there.
 [What it can touch, and what the numbers leave out](packages/cli/README.md).
 
 ## What is here

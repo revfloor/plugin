@@ -39,11 +39,11 @@ export class QueryError extends Error {
   }
 }
 
-/**
- * Runs the query so that it cannot change anything. As a subquery it has to be one SELECT, and the
- * transaction is read only.
- */
-export async function readUsage(url: string, sql: string): Promise<Usage[]> {
+/** Opens a transaction that cannot change anything, and closes the connection afterwards. */
+export async function readOnly<T>(
+  url: string,
+  work: (client: pg.Client) => Promise<T>,
+): Promise<T> {
   const client = new pg.Client({
     connectionString: url,
     connectionTimeoutMillis: 10_000,
@@ -51,35 +51,59 @@ export async function readUsage(url: string, sql: string): Promise<Usage[]> {
   });
   // Without a listener, a connection that drops later would crash the process.
   client.on('error', () => {});
-  await client.connect();
+  await client.connect().catch((error: NodeJS.ErrnoException) => {
+    if (!/CERT|LEAF_SIGNATURE/.test(error.code ?? '')) throw error;
+    throw new Error(
+      `Could not check the certificate of the database: ${error.message}.\nDownload the CA certificate of your database and add sslrootcert=<file> to the address. Supabase\nhas it in the database settings.`,
+    );
+  });
   try {
     await client.query('BEGIN TRANSACTION READ ONLY');
     await client.query("SET LOCAL statement_timeout = '60s'");
-    const text = `SELECT * FROM (\n${cleanQuery(sql)}\n) AS usage LIMIT ${MAX_ROWS + 1}`;
-    // The extended protocol accepts one statement, so nothing can follow a semicolon.
-    const { rows } = await client.query({ text, queryMode: 'extended' } as pg.QueryConfig);
+    // Without this, a user under row level security gets fewer rows and no error, so the numbers are wrong.
+    await client.query('SET LOCAL row_security = off');
+    const result = await work(client);
     await client.query('ROLLBACK');
-    if (rows.length > MAX_ROWS) {
-      throw new QueryError(
-        'The query returns too many rows. It needs one row per user and model.',
-        true,
-      );
-    }
-    return rows.map(toUsage);
-  } catch (error) {
-    const reason = error instanceof Error ? error.message : String(error);
-    // Class 42 is about the text of the query: a syntax error, a missing table or column.
-    const safe =
-      (error instanceof QueryError && error.safe) ||
-      (error instanceof pg.DatabaseError && error.code?.startsWith('42') === true);
-    throw new QueryError(
-      `The query failed: ${reason}\nEdit revfloor.sql, or delete it to have it written again.`,
-      safe,
-    );
+    return result;
   } finally {
     await client.end();
   }
 }
+
+/** Runs a query that a person approved. As a subquery it has to be one SELECT. */
+export async function readRows<T>(
+  url: string,
+  sql: string,
+  toRow: (row: Record<string, unknown>) => T,
+): Promise<T[]> {
+  return readOnly(url, async (client) => {
+    try {
+      const text = `SELECT * FROM (\n${cleanQuery(sql)}\n) AS usage LIMIT ${MAX_ROWS + 1}`;
+      // The extended protocol accepts one statement, so nothing can follow a semicolon.
+      const { rows } = await client.query({ text, queryMode: 'extended' } as pg.QueryConfig);
+      if (rows.length > MAX_ROWS) {
+        throw new QueryError(
+          'The query returns too many rows. It needs one row per user and model.',
+          true,
+        );
+      }
+      return rows.map(toRow);
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      // Class 42 is about the text of the query: a syntax error, a missing table or column.
+      const safe =
+        (error instanceof QueryError && error.safe) ||
+        (error instanceof pg.DatabaseError && error.code?.startsWith('42') === true);
+      const fix = /row-level security/.test(reason)
+        ? 'This database user cannot see all the rows. Use one that can, such as a read-only user with BYPASSRLS.'
+        : 'Edit revfloor.sql, or delete it to have it written again.';
+      throw new QueryError(`The query failed: ${reason}\n${fix}`, safe);
+    }
+  });
+}
+
+export const readUsage = (url: string, sql: string): Promise<Usage[]> =>
+  readRows(url, sql, toUsage);
 
 const counts = ['input_tokens', 'cached_tokens', 'cache_write_tokens', 'output_tokens'];
 const columns = ['user_id', 'plan', 'model', ...counts];

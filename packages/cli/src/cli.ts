@@ -6,11 +6,20 @@ import { instructions } from './agent.ts';
 import { agentApprove, agentReport } from './agent-report.ts';
 import { makeBills } from './bill.ts';
 import { intro } from './chart.ts';
+import { costFile } from './cost-file.ts';
 import { demoSettings, demoUsage } from './demo.ts';
 import { Cancelled, type Result, run } from './flow.ts';
+import { dashboard } from './grafana.ts';
+import { langfuse } from './langfuse.ts';
+import { litellm } from './litellm.ts';
+import { serveMcp } from './mcp.ts';
+import { serveMetrics } from './metrics.ts';
+import { type NumbersOptions, numbersFrom } from './numbers.ts';
 import { report } from './report.ts';
+import { type SpendSource, spendReport } from './spend.ts';
 import { notice, send, telemetryOn } from './telemetry.ts';
 import { plain } from './text.ts';
+import { vercel } from './vercel.ts';
 
 const { version } = JSON.parse(
   readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
@@ -22,17 +31,46 @@ See which users of your app cost more than they pay.
   npx revfloor          use your own data
   npx revfloor --demo   use made-up users
 
+With LiteLLM, using the spend it already saved for each user:
+
+  npx revfloor litellm                  plans from an approved revfloor.sql
+  npx revfloor litellm --paid paid.csv  payments from a file with user_id and paid, or plan
+
+It reads the database of your LiteLLM proxy in LITELLM_DATABASE_URL, read only.
+
+With another tool that knows what each user costs:
+
+  npx revfloor langfuse --paid paid.csv               Langfuse, with LANGFUSE_PUBLIC_KEY,
+                                                      LANGFUSE_SECRET_KEY and LANGFUSE_BASE_URL
+  npx revfloor vercel --paid paid.csv                 Vercel AI Gateway, with AI_GATEWAY_API_KEY.
+                                                      Not tried with a real account yet
+  npx revfloor csv --costs costs.csv --paid paid.csv  a file with user_id and cost, in US dollars
+
+They also take the plans from an approved revfloor.sql, without --paid.
+
 For a coding agent, without questions:
 
   npx revfloor instructions   how to write the query
   npx revfloor approve        allow the query in revfloor.sql on this database
   npx revfloor report         run the approved query and print the result
 
+To ask from any program that speaks MCP, and to follow it in Grafana:
+
+  npx revfloor mcp            answer questions over MCP, with the approved query
+  npx revfloor metrics        give the numbers to Prometheus on 127.0.0.1:9464
+  npx revfloor grafana        print a Grafana dashboard for those numbers
+
+Add --litellm, --langfuse, --vercel or --costs <file> to mcp or metrics to take the costs from
+there, and --demo for made-up users.
+
 It asks Claude Code to write one query to revfloor.sql, lets you read it, and runs it on the
 PostgreSQL database in DATABASE_URL, read only. Plan prices go in revfloor.json.
 
-  --env-file <path>   for approve and report: take DATABASE_URL from this file
-  --ids               for report: show user ids
+  --env-file <path>   take the addresses from this file
+  --ids               show user ids, where they are hidden
+  --port <number>     for metrics: another port
+  --host <address>    for metrics: let other computers read them, such as 0.0.0.0
+  --by customer       for litellm: one row per customer organization, for apps sold to companies
   --help, --version
 
 REVFLOOR_TELEMETRY=0 turns off anonymous counts.`;
@@ -40,14 +78,39 @@ REVFLOOR_TELEMETRY=0 turns off anonymous counts.`;
 const options = {
   demo: { type: 'boolean' },
   'env-file': { type: 'string' },
+  by: { type: 'string' },
+  costs: { type: 'string' },
+  host: { type: 'string' },
   ids: { type: 'boolean' },
+  langfuse: { type: 'boolean' },
+  litellm: { type: 'boolean' },
+  paid: { type: 'string' },
+  port: { type: 'string' },
   sha256: { type: 'string' },
+  vercel: { type: 'boolean' },
   help: { type: 'boolean', short: 'h' },
   version: { type: 'boolean', short: 'v' },
 } as const;
 
-const commands = ['instructions', 'approve', 'report'] as const;
+const commands = [
+  'instructions',
+  'approve',
+  'report',
+  'litellm',
+  'langfuse',
+  'vercel',
+  'csv',
+  'mcp',
+  'metrics',
+  'grafana',
+] as const;
 type Command = (typeof commands)[number];
+/** The commands that keep running. */
+const isServer = (command?: Command) => command === 'mcp' || command === 'metrics';
+
+/** The commands that take the costs from a tool that already has them. */
+const isSpend = (command?: Command) =>
+  ['litellm', 'langfuse', 'vercel', 'csv'].includes(command ?? '');
 
 function readArguments() {
   const { values, positionals } = parseArgs({ options, allowPositionals: true });
@@ -56,12 +119,51 @@ function readArguments() {
   if (rest.length > 0 || (name && !command)) {
     throw new Error(`Unknown command: ${positionals.join(' ')}`);
   }
-  if (values.ids && command !== 'report') throw new Error('--ids works only with report.');
-  if (values.sha256 && command !== 'approve') throw new Error('--sha256 works only with approve.');
-  if (values['env-file'] && command !== 'report' && command !== 'approve') {
-    throw new Error('--env-file works only with approve and report.');
+  if (values.ids && command !== 'report' && !isSpend(command) && !isServer(command)) {
+    throw new Error(
+      '--ids works only with report, litellm, langfuse, vercel, csv, mcp and metrics.',
+    );
   }
-  return { ...values, command };
+  if ((values.litellm || values.langfuse || values.vercel) && !isServer(command)) {
+    throw new Error('--litellm, --langfuse and --vercel work only with mcp and metrics.');
+  }
+  if (values.costs && command !== 'csv' && !isServer(command)) {
+    throw new Error('--costs works only with csv, mcp and metrics.');
+  }
+  if (command === 'csv' && !values.costs) {
+    throw new Error('csv needs a file with the columns user_id and cost: add --costs <file>.');
+  }
+  const sources: SpendSource[] = [
+    ...(command === 'litellm' || values.litellm ? [litellm] : []),
+    ...(command === 'langfuse' || values.langfuse ? [langfuse] : []),
+    ...(command === 'vercel' || values.vercel ? [vercel] : []),
+    ...(values.costs ? [costFile(values.costs)] : []),
+  ];
+  const [spend] = sources;
+  if (sources.length > 1 || (spend && values.demo)) {
+    throw new Error('Choose one of --litellm, --langfuse, --vercel, --costs and --demo.');
+  }
+  if (values.paid && !spend) {
+    throw new Error('--paid works only with litellm, langfuse, vercel or csv.');
+  }
+  if (values.by && spend !== litellm) throw new Error('--by works only with litellm.');
+  if ((values.port || values.host) && command !== 'metrics') {
+    throw new Error('--port and --host work only with metrics.');
+  }
+  const port = Number(values.port ?? 9464);
+  if (!Number.isInteger(port) || port < 0 || port > 65_535) {
+    throw new Error('--port takes a number up to 65535.');
+  }
+  if (values.demo && command && !isServer(command)) {
+    throw new Error('--demo works alone, or with mcp and metrics.');
+  }
+  const by = values.by ?? 'user';
+  if (by !== 'user' && by !== 'customer') throw new Error('--by takes user or customer.');
+  if (values.sha256 && command !== 'approve') throw new Error('--sha256 works only with approve.');
+  if (values['env-file'] && (!command || ['instructions', 'grafana'].includes(command))) {
+    throw new Error('--env-file does not work with this command.');
+  }
+  return { ...values, by, port, command, spend } as const;
 }
 
 const messageOf = (error: unknown) => plain(error instanceof Error ? error.message : String(error));
@@ -85,19 +187,31 @@ async function interactive(): Promise<Result> {
   }
 }
 
-async function forAgent(
-  command: Exclude<Command, 'instructions'>,
-  options: { envFile?: string; ids?: boolean; sha256?: string },
-): Promise<Result> {
+async function forAgent(run: () => Promise<Result> | Result): Promise<Result> {
   try {
-    const folder = process.cwd();
-    const result =
-      command === 'approve' ? agentApprove(folder, options) : await agentReport(folder, options);
+    const result = await run();
     console.log(result.text);
     return result;
   } catch (error) {
+    if (error instanceof Cancelled) return { outcome: 'cancelled' };
     console.error(messageOf(error));
     return { outcome: 'failed' };
+  }
+}
+
+/** Starts a command that keeps running. Its messages go to stderr, because MCP speaks on stdout. */
+async function serve(
+  command: 'mcp' | 'metrics',
+  options: NumbersOptions & { host?: string; port: number },
+): Promise<number> {
+  const numbers = numbersFrom(process.cwd(), options);
+  try {
+    if (command === 'mcp') serveMcp(numbers, version);
+    else console.error(await serveMetrics(numbers, options));
+    return 0;
+  } catch (error) {
+    console.error(messageOf(error));
+    return 1;
   }
 }
 
@@ -117,6 +231,13 @@ async function main(): Promise<number> {
     console.log(instructions);
     return 0;
   }
+  if (args.command === 'grafana') {
+    console.log(JSON.stringify(dashboard, null, 2));
+    return 0;
+  }
+  if (args.command === 'mcp' || args.command === 'metrics') {
+    return serve(args.command, { ...args, envFile: args['env-file'] });
+  }
   const asks = !args.demo && !args.command;
   if (asks && !(process.stdin.isTTY && process.stdout.isTTY)) {
     console.error('This asks questions, so a person has to run it in a terminal.');
@@ -130,8 +251,15 @@ async function main(): Promise<number> {
     console.log(`\n${intro(version)}\n\nMade-up users\n\n${text}`);
     result = { outcome: 'demo' };
   } else if (args.command) {
-    const { ids, sha256, 'env-file': envFile } = args;
-    result = await forAgent(args.command, { envFile, ids, sha256 });
+    const { spend, 'env-file': envFile } = args;
+    const folder = process.cwd();
+    const options = { ...args, envFile };
+    result = await forAgent(() => {
+      if (spend) return spendReport(folder, spend, options);
+      return args.command === 'approve'
+        ? agentApprove(folder, options)
+        : agentReport(folder, options);
+    });
   } else {
     result = await interactive();
   }
