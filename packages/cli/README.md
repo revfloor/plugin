@@ -37,8 +37,8 @@ npx revfloor unused --ids > people.csv
 ```
 
 The file has `user_id`, `plan` and `paid`. Add `--litellm`, `--langfuse`, `--vercel` or `--costs costs.csv`, and `--paid
-paid.csv`, if the costs come from there. Calls without a user id can hide somebody who did use the AI, and the command
-says when there are some.
+paid.csv`, if the costs come from there. The command warns you when the list can be wrong: when some calls have no user
+id, and when the AI use of some ids matches nobody in your payments.
 
 All of it comes from your last 30 days. Revfloor does not know how your users would react to a new price or a limit, so
 it does not predict it. It changes nothing by itself. A payments file with `paid` has no plans, so there it suggests no
@@ -104,7 +104,8 @@ npx revfloor csv --costs costs.csv --paid paid.csv
 `cost` is in US dollars for the last 30 days, which the command cannot check. A user can have several lines. Write
 decimals with a dot, or with a comma if the columns are separated by semicolons. An amount with a separator for
 thousands is refused. A `model` column is optional: with it, a model that always costs $0 is named instead of counted
-as free. A line without an id counts as spend of nobody.
+as free. A line at $0 without a model counts as somebody who did not use the AI. A line without an
+id counts as spend of nobody.
 
 **Vercel AI Gateway** has a
 [report](https://vercel.com/docs/ai-gateway/observability-and-spend/custom-reporting) of the cost of each user, if you send your own id as `user` with each request:
@@ -215,7 +216,8 @@ permissions, and only its instructions tell it to leave `.env` files alone.
   elsewhere, such as in code, are not blocked. What it reads goes to Anthropic, as always.
 - **Your code, to add missing data.** Only if you say yes to a second question. This is a normal Claude
   Code session on a new branch. It can change files and run commands, and it asks you first unless your
-  own Claude Code rules already allow it.
+  own Claude Code rules already allow it. It does not get the keys and database addresses that Revfloor reads from
+  your environment.
 - **Your database.** One `SELECT` in a read-only transaction, stopped after 60 seconds. A function with
   side effects could still do harm, so read the query first. A copy or a read-only user is safest.
 - **Your users' data.** It stays on your computer when you run the command yourself. From an agent, the

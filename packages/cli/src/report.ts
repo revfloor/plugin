@@ -2,7 +2,7 @@ import { styleText } from 'node:util';
 import { type Advice, advise } from './advice.ts';
 import { type Bill, type Bills, formatCents, pricesDate, type Settings, toCents } from './bill.ts';
 import { chart } from './chart.ts';
-import { count, loss, plain, wrap } from './text.ts';
+import { count, loss, oneLine, plain, wrap } from './text.ts';
 
 const MAX_ROWS = 10;
 const date = new Date(pricesDate).toLocaleDateString('en-GB', {
@@ -14,7 +14,7 @@ const date = new Date(pricesDate).toLocaleDateString('en-GB', {
 const sum = (amounts: bigint[]) => amounts.reduce((total, amount) => total + amount, 0n);
 
 function table(title: string, bills: Bill[]): string {
-  const name = (bill: Bill) => plain(bill.user).replace(/\s/g, ' ').slice(0, 40);
+  const name = (bill: Bill) => oneLine(bill.user);
   const width = Math.max(title.length, ...bills.map((bill) => name(bill).length)) + 1;
   const row = (first: string, cells: string[]) =>
     first.padEnd(width) + cells.map((cell) => cell.padStart(12)).join('');
@@ -51,8 +51,10 @@ export type Source = {
   noPrice: string;
   notes: string[];
   estimate: string;
-  /** Spend of calls that carried no id. */
-  nameless?: bigint;
+  /** True when some calls carried no id. */
+  nameless?: boolean;
+  /** Ids with AI use that nobody in the payments has. */
+  strangers?: number;
   /** The command that lists who pays and does not use the AI. */
   list?: string;
 };

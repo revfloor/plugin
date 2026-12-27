@@ -107,13 +107,30 @@ describe('advice', () => {
 
   it('counts who pays and used no AI, and says when it cannot be sure', () => {
     const bills = [...many(3, 0n), ...many(2, 100n), bill(0n, { paid: 0n, plan: undefined })];
-    const [found] = advice(bills, { nameless: 5n });
+    const [found] = advice(bills, { nameless: true });
     expect(found?.title).toBe('Show the AI to the 3 users who pay and did not use it');
     expect(found?.lines.join(' ')).toContain('3 of 5 paying users');
     expect(found?.lines.join(' ')).toContain('$1.00 a month on average');
     expect(found?.lines.join(' ')).toContain('Some calls have no user');
     // When nobody at all used it, the ids are more likely wrong.
     expect(advice(many(3, 0n))).toEqual([]);
+  });
+
+  it('does not present unknown costs as known ones', () => {
+    const unknown = bill(4000n, { complete: false });
+    const text = JSON.stringify(advice([...many(9, 100n), unknown]));
+    expect(text).toContain('stopped at least 1 of 10 users and saved at least $23.00');
+    expect(text).toContain('have to pay at least $47.06');
+    expect(text).toContain('The AI of 1 user could not be priced in full');
+    const amounts = [unknown, bill(100n)].map((one) => ({ ...one, plan: undefined }));
+    expect(JSON.stringify(advice(amounts))).toContain('have to pay at least $47.06');
+
+    // Nobody whose AI has no price is in the average, and without anybody there is none.
+    const free = bill(0n, { complete: false, usedAi: true });
+    expect(advice([free, bill(0n)])[0]?.lines[0]).toBe(
+      'That is 1 of 2 paying users in the last 30 days.',
+    );
+    expect(advice([free, bill(0n), bill(200n)])[0]?.lines[0]).toContain('$2.00 a month');
   });
 
   it('keeps the names of plans from writing on the screen', () => {
@@ -191,14 +208,15 @@ describe('who pays and used no AI', () => {
       'user_id,plan,paid\n"a,b",max,100.00\nben,pro,20.00\n\'=cmd(),pro,20.00\n+39333,pro,20.00',
     );
     expect(note).toBe(
-      '4 of 5 paying users used no AI in the last 30 days.\nSome calls have no user, so some of them may have used it after all.',
+      '4 of 5 paying users used no AI in the last 30 days.\nSome calls have no user, so some of them may have used it after all.\nThe AI use of 1 other user matches nobody in your payments. Check that the ids are written the same way on both sides.\n1 id could run as a formula in a spreadsheet or had hidden characters, so the file has a changed copy.',
     );
   });
 
   it('hides the ids unless asked', async () => {
     const { text, note } = unusedReport(await read(false));
     expect(text).toBeUndefined();
-    expect(note).toContain('Add --ids');
+    expect(note).toContain('A person can save them from a terminal:');
+    expect(note).not.toContain('=cmd');
   });
 
   it('is in the report, with the command that lists them', async () => {
@@ -207,7 +225,23 @@ describe('who pays and used no AI', () => {
       by: 'user',
     });
     expect(text).toContain('Show the AI to the 4 users who pay and did not use it');
-    expect(text).toContain('\n   npx revfloor unused --ids --costs costs.csv --paid plans.csv\n');
+    expect(text).toContain(
+      '\n   npx revfloor unused --ids --costs costs.csv --paid plans.csv > people.csv\n',
+    );
+  });
+
+  it('keeps ids that start with a dash, and counts a line at $0 as no use', async () => {
+    file('dash.csv', 'user_id,plan\nana,pro\n-OaBcD12,pro\nzero,pro\nmodel,pro\n');
+    file('zero.csv', 'user_id,cost,model\nana,2,m\nzero,0,\nmodel,0,m\n');
+    const read = numbersFrom(folder, {
+      spend: costFile('zero.csv'),
+      paid: 'dash.csv',
+      by: 'user',
+      ids: true,
+    });
+    const { text, note } = unusedReport(await read());
+    expect(text).toBe('user_id,plan,paid\n-OaBcD12,pro,20.00\nzero,pro,20.00');
+    expect(note).toBe('2 of 4 paying users used no AI in the last 30 days.');
   });
 
   it('writes only the list to the file', () => {

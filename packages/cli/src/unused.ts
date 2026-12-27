@@ -1,13 +1,16 @@
-import { withoutAi } from './advice.ts';
+import { doubts, withoutAi } from './advice.ts';
 import { formatCents } from './bill.ts';
 import type { Result } from './flow.ts';
 import type { Numbers } from './numbers.ts';
 import { count, plain } from './text.ts';
 
+// A spreadsheet runs a cell that starts with one of these, and ids can come from anywhere. A phone number
+// or an id with letters, digits and dashes cannot do harm, so it stays as it is.
+const harmless = (text: string) =>
+  /^(?:\+\d+|-[\w-]+)$/.test(text) ? text : plain(text).replace(/^[=@\t+-]/, "'$&");
+
 const cell = (text: string) => {
-  // A spreadsheet runs a cell that starts with one of these, and ids can come from anywhere. A number,
-  // such as a phone number, stays as it is.
-  const safe = plain(text).replace(/^(?:[=@\t]|[+-](?!\d+$))/, "'$&");
+  const safe = harmless(text);
   return /[",\n\r]/.test(safe) ? `"${safe.replaceAll('"', '""')}"` : safe;
 };
 
@@ -23,6 +26,7 @@ export function listCommand(
     ...(paid ? [`--paid ${file(paid)}`] : []),
     ...(envFile ? [`--env-file ${file(envFile)}`] : []),
     ...(by === 'customer' ? ['--by customer'] : []),
+    '> people.csv',
   ].join(' ');
 }
 
@@ -32,21 +36,34 @@ export function unusedLine({ bills, who }: Pick<Numbers, 'bills' | 'who'>): stri
   return `${withoutAi(bills).length} of ${count(paying, `paying ${who}`)} used no AI in the last 30 days.`;
 }
 
+/** The count, what can be wrong with it, and how to see the ids when they are hidden. */
+export function unusedLines(numbers: Numbers): string[] {
+  const { bills, named, source } = numbers;
+  const unused = withoutAi(bills).length;
+  if (unused === 0) return [unusedLine(numbers)];
+  const everybody = unused === bills.filter(({ paid }) => paid > 0n).length;
+  return [
+    unusedLine(numbers),
+    ...(everybody
+      ? ['That is everybody who pays, so check that the ids and the calls are the right ones.']
+      : []),
+    ...doubts(source),
+    ...(named
+      ? []
+      : ['Their ids are hidden. A person can save them from a terminal:', source.list ?? '']),
+  ];
+}
+
 /** The people as a CSV, to use in a program that writes to them. The count is apart, so that it stays out of the file. */
 export function unusedReport(numbers: Numbers): Result & { note: string } {
-  const { bills, who, named, source } = numbers;
+  const { bills, who, named } = numbers;
   const users = withoutAi(bills);
-  const notes = [unusedLine(numbers)];
-  if (users.length > 0 && users.length === bills.filter(({ paid }) => paid > 0n).length) {
+  const notes = unusedLines(numbers);
+  const changed = named ? users.filter(({ user }) => harmless(user) !== user).length : 0;
+  if (changed > 0) {
     notes.push(
-      'That is everybody who pays, so check that the ids and the calls are the right ones.',
+      `${count(changed, 'id')} could run as a formula in a spreadsheet or had hidden characters, so the file has a changed copy.`,
     );
-  }
-  if ((source.nameless ?? 0n) > 0n) {
-    notes.push(`Some calls have no ${who}, so some of them may have used it after all.`);
-  }
-  if (!named && users.length > 0) {
-    notes.push('Their ids are hidden. Add --ids to list them.');
   }
   const rows = users.map(({ user, plan, paid }) =>
     [cell(user), cell(plan ?? ''), formatCents(paid).replace(/[$,]/g, '')].join(','),

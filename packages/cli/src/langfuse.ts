@@ -1,6 +1,6 @@
-import { readAddress, readValue } from './agent-report.ts';
 import { checkKey, getJson, lastDays, type Row, toPico, unreadable } from './http.ts';
 import type { Spend, Spending, SpendSource } from './spend.ts';
+import { readAddress, readValue, type Variable } from './variables.ts';
 
 const NAME = 'Langfuse';
 // Langfuse gives at most this many rows, the most expensive first.
@@ -82,6 +82,7 @@ export async function readLangfuse(access: Access, users: string[]): Promise<Spe
     }
   }
   let total = 0n;
+  let nameless = false;
   const spend: Spend[] = [];
   for (const {
     userId,
@@ -92,8 +93,11 @@ export async function readLangfuse(access: Access, users: string[]): Promise<Spe
     // Steps that are not calls to a model have no cost.
     const pico = toPico(cost ?? 0, NAME);
     total += pico;
-    if (typeof userId !== 'string' || userId === '') continue;
     const name = typeof model === 'string' ? model : '';
+    if (typeof userId !== 'string' || userId === '') {
+      nameless ||= name !== '' || pico > 0n;
+      continue;
+    }
     // Without a model name it can be a step or a call. Either way they were there.
     spend.push({
       user: userId,
@@ -103,15 +107,19 @@ export async function readLangfuse(access: Access, users: string[]): Promise<Spe
       used: true,
     });
   }
-  return { rows: spend, total, partial };
+  return { rows: spend, total, partial, nameless };
 }
 
 function readAccess(folder: string, envFile?: string): Access {
-  const url = readValue('LANGFUSE_BASE_URL', folder, envFile) ?? 'https://cloud.langfuse.com';
+  // A file with only the keys must not send them to another server than the one set here.
+  const url =
+    readValue('LANGFUSE_BASE_URL', folder, envFile) ??
+    readValue('LANGFUSE_BASE_URL', folder) ??
+    'https://cloud.langfuse.com';
   if (!/^https?:\/\/[^\s?#@]+$/.test(url)) {
     throw new Error('LANGFUSE_BASE_URL should look like https://cloud.langfuse.com.');
   }
-  const key = (name: string) => checkKey(name, readAddress(name, folder, envFile));
+  const key = (name: Variable) => checkKey(name, readAddress(name, folder, envFile));
   return {
     url: url.replace(/\/+$/, ''),
     publicKey: key('LANGFUSE_PUBLIC_KEY'),

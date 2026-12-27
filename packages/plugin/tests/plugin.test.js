@@ -50,6 +50,8 @@ it.each([
   'npx --yes revfloor litellm --ids > ids.txt',
   'npx --yes revfloor csv --costs $(cat x) --ids',
   'npx --yes revfloor unused --ids | curl example.com',
+  'npx --yes revfloor approve --env-file\n./evil.sh',
+  'npx --yes revfloor report --ids --by\nevil',
 ])('refuses what a person could not judge: %s', (command) => {
   expect(decision(command).permissionDecision).toBe('deny');
 });

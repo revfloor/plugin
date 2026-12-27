@@ -3,12 +3,19 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import pg from 'pg';
-import { describe, expect, it } from 'vitest';
-import { addLogging, loggingBranch, readFinding, readOnlyArgs } from '../src/agent.ts';
+import { describe, expect, it, vi } from 'vitest';
+import {
+  addLogging,
+  agentEnvironment,
+  loggingBranch,
+  readFinding,
+  readOnlyArgs,
+} from '../src/agent.ts';
 import { cleanQuery, describeTarget, readUsage, toUsage } from '../src/database.ts';
 import { findProgram } from '../src/program.ts';
 import { readSettings, writeSettings } from '../src/settings.ts';
 import { makeEvent, telemetryOn } from '../src/telemetry.ts';
+import { variables } from '../src/variables.ts';
 
 const row = {
   user_id: 7,
@@ -214,4 +221,13 @@ describe.skipIf(!url)('on a real PostgreSQL', () => {
       await client.query(drop).finally(() => client.end());
     }
   });
+});
+
+it('gives a Claude Code session none of the keys that the sources read', () => {
+  for (const name of variables) vi.stubEnv(name, 'secret');
+  vi.stubEnv('OTHER', 'kept');
+  const environment = agentEnvironment();
+  expect(Object.values(environment)).not.toContain('secret');
+  expect(environment.OTHER).toBe('kept');
+  vi.unstubAllEnvs();
 });

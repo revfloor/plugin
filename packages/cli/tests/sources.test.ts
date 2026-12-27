@@ -231,6 +231,55 @@ describe('Langfuse', () => {
     ]);
   });
 
+  it('knows of calls without a user that have no price', async () => {
+    server([chat('ana', 2), chat(null, 0, 'mine')]);
+    const spending = await readLangfuse(access, ['ana']);
+    expect(match(spending, new Map([['ana', 2000n]]), 15n)).toMatchObject({
+      nameless: 0n,
+      hasNameless: true,
+    });
+    server([chat('ana', 2), chat(null, 0, null)]);
+    expect((await readLangfuse(access, ['ana'])).nameless).toBe(false);
+  });
+
+  it('sends the keys from a file to the server that is set here', async () => {
+    file('keys.env', 'LANGFUSE_PUBLIC_KEY=a\nLANGFUSE_SECRET_KEY=b\n');
+    vi.stubEnv('LANGFUSE_BASE_URL', 'https://langfuse.internal.example');
+    const asked: string[] = [];
+    vi.stubGlobal('fetch', async (address: string) => {
+      asked.push(String(address));
+      return new Response('{}', { status: 401 });
+    });
+    const run = spendReport(folder, langfuse, {
+      paid: 'paid.csv',
+      by: 'user',
+      envFile: 'keys.env',
+    });
+    await expect(run).rejects.toThrow('does not accept the keys');
+    expect(asked.every((one) => one.startsWith('https://langfuse.internal.example/'))).toBe(true);
+    vi.unstubAllEnvs();
+  });
+
+  it('reads the source once, however many prices are tried', async () => {
+    let reads = 0;
+    const counted = costFile('costs.csv');
+    const read = numbersFrom(folder, {
+      spend: {
+        ...counted,
+        read: (...all) => {
+          reads += 1;
+          return counted.read(...all);
+        },
+      },
+      paid: 'plans.csv',
+      by: 'user',
+    });
+    for (const price of [2100n, 2200n, 2300n]) await read({ pro: price });
+    await expect(read({ max: 1n })).rejects.toThrow('Plans: pro.');
+    expect(totals(await read()).paid).toBe(4000n);
+    expect(reads).toBe(1);
+  });
+
   it('finds the users that do not fit in the first answer', async () => {
     const users = Array.from({ length: 1500 }, (_, i) => `u${i}`);
     const asked = server([

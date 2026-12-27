@@ -66,8 +66,9 @@ Run `npx --yes revfloor report`.
 - Do not change prices, limits or code unless the developer asks.
 
 For who pays and does not use the AI, run `npx --yes revfloor unused`, with the options of the source: `--litellm`,
-`--langfuse`, `--vercel` or `--costs <file>`, and `--paid <file>`. It counts them. The developer can save the list from their own
-terminal with `npx revfloor unused --ids > people.csv`, so that the ids stay on their computer.
+`--langfuse`, `--vercel` or `--costs <file>`, and `--paid <file>`. It counts them. Pass on its warnings. It also prints the
+command that saves the list. Do not run that one: the developer runs it in their own terminal, so that the ids stay on
+their computer.
 
 ## User ids
 

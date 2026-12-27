@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
-import { parseEnv } from 'node:util';
+import { join } from 'node:path';
 import { approve, isApproved } from './approval.ts';
 import { makeBills, type Settings } from './bill.ts';
 import { cleanQuery, describeTarget, QueryError, readRows, toUsage } from './database.ts';
@@ -10,19 +9,9 @@ import { ownPrices, report } from './report.ts';
 import { readSettings } from './settings.ts';
 import { plain } from './text.ts';
 import { listCommand } from './unused.ts';
+import { readAddress } from './variables.ts';
 
 type Source = { text: string; sql: string; url: string; target: string };
-
-/** Takes one value from the environment, or from the file that the person names. */
-export const readValue = (name: string, folder: string, envFile?: string): string | undefined =>
-  (envFile ? parseEnv(readFileSync(resolve(folder, envFile), 'utf8'))[name] : process.env[name]) ||
-  undefined;
-
-export function readAddress(name: string, folder: string, envFile?: string): string {
-  const url = readValue(name, folder, envFile);
-  if (!url) throw new Error(`${name} is not set. Use --env-file <path> to take it from a file.`);
-  return url;
-}
 
 function readSource(folder: string, envFile?: string): Source {
   const file = join(folder, 'revfloor.sql');

@@ -1,10 +1,10 @@
 import pg from 'pg';
-import { readAddress } from './agent-report.ts';
 import { feeOf, formatCents, type Settings } from './bill.ts';
 import { readOnly } from './database.ts';
 import type { Payment } from './payments.ts';
 import type { By, Spending, SpendSource } from './spend.ts';
 import { plain } from './text.ts';
+import { readAddress } from './variables.ts';
 
 const MAX_ROWS = 100_000;
 
@@ -30,16 +30,21 @@ export async function readSpending(url: string, by: By): Promise<Spending> {
       );
       if (rows.length > MAX_ROWS) throw new Error('LiteLLM has too many users for this command.');
       const all = await client.query(
-        `SELECT ${pico} AS pico FROM "LiteLLM_DailyUserSpend" WHERE ${recent}`,
+        `SELECT ${pico} AS pico, coalesce(sum(successful_requests), 0)::text AS calls
+         FROM "LiteLLM_DailyUserSpend" WHERE ${recent}`,
       );
+      const named = rows.reduce((sum, row) => sum + BigInt(row.calls), 0n);
       return {
         rows: rows.map((row) => ({
           user: row.user_id,
           model: row.model,
           pico: BigInt(row.pico),
           calls: BigInt(row.calls),
+          // A row without a successful request is somebody whose requests failed.
+          used: true,
         })),
         total: BigInt(all.rows[0].pico),
+        nameless: BigInt(all.rows[0].calls) > named,
       };
     });
   } catch (error) {

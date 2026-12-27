@@ -1,7 +1,7 @@
-import { readAddress } from './agent-report.ts';
 import { checkKey, getJson, lastDays, type Row, toPico, unreadable, withTotal } from './http.ts';
 import type { Spend, Spending, SpendSource } from './spend.ts';
 import { plain } from './text.ts';
+import { readAddress } from './variables.ts';
 
 const NAME = 'Vercel AI Gateway';
 
@@ -46,7 +46,10 @@ export async function readGateway(key: string): Promise<Spending> {
       };
     });
   const total = all.reduce((sum, row) => sum + cost(row, row.credential_type === 'byok'), 0n);
-  return withTotal([...spend(charged, false), ...spend(own, true)], total);
+  const nameless = [...charged, ...own].some(
+    ({ user, request_count: calls }) => !user && Number(calls ?? 1) > 0,
+  );
+  return { ...withTotal([...spend(charged, false), ...spend(own, true)], total), nameless };
 }
 
 export const vercel: SpendSource = {

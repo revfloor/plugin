@@ -34,6 +34,7 @@ export function readCostFile(text: string): Spending {
     separator === ';' && lines.some(({ cells }) => cells[cost]?.includes(',')) ? ',' : '.';
   const rows: Spend[] = [];
   let total = 0n;
+  let nameless = false;
   for (const { line, cells } of lines) {
     // The value stays out of the message, which can reach the company behind a coding agent.
     const wrong = (what: string) => new Error(`Line ${line} of the costs file ${what}.`);
@@ -42,9 +43,13 @@ export function readCostFile(text: string): Spending {
     if (pico === undefined) throw wrong('needs a cost in US dollars, like 0.0042');
     total += pico;
     const id = cells[user];
-    if (id) rows.push({ user: id, model: cells[model] ?? '', pico, calls: 1n });
+    const name = cells[model] ?? '';
+    // Many tools list everybody, with 0 for the people who did nothing.
+    const calls = pico > 0n || name ? 1n : 0n;
+    if (id) rows.push({ user: id, model: name, pico, calls });
+    else nameless ||= calls > 0n;
   }
-  return { rows, total };
+  return { rows, total, nameless };
 }
 
 export const costFile = (file: string): SpendSource => ({

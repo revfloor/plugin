@@ -1,5 +1,5 @@
 import { type Bill, feeOf, formatCents, PICO_PER_CENT, type Settings, toCents } from './bill.ts';
-import { count, plain } from './text.ts';
+import { count, oneLine } from './text.ts';
 
 /** One thing to do, and what the numbers of the last 30 days say about it. */
 export type Advice = { title: string; lines: string[] };
@@ -10,8 +10,10 @@ export type AdviceInput = {
   bills: Bill[];
   settings: Settings;
   who: 'user' | 'customer';
-  /** Spend of calls that carried no id. Some people who seem not to use the AI may have made them. */
-  nameless?: bigint;
+  /** True when some calls carried no id. People who seem not to use the AI may have made them. */
+  nameless?: boolean;
+  /** Ids with AI use that nobody in the payments has. */
+  strangers?: number;
   /** The command that lists who pays and does not use the AI. */
   list?: string;
 };
@@ -54,6 +56,39 @@ function priceToCover(bill: Bill, storeFee: bigint): bigint {
   return price;
 }
 
+/** What these people would have to pay. It is more when part of their AI has no price. */
+function toCover(below: Bill[], storeFee: bigint): string {
+  const needed = below.map((bill) => priceToCover(bill, storeFee)).sort((a, b) => Number(a - b));
+  const [least = 0n, most = 0n] = [needed[0], needed.at(-1)];
+  const amount =
+    least === most ? formatCents(least) : `from ${formatCents(least)} to ${formatCents(most)}`;
+  const atLeast = below.some((bill) => !bill.complete) ? 'at least ' : '';
+  return `They would have to pay ${atLeast}${amount} a month to cover their own AI.`;
+}
+
+const unpriced = (bills: Bill[], who: string) => {
+  const unsure = bills.filter((bill) => !bill.complete).length;
+  return unsure > 0
+    ? [
+        `The AI of ${count(unsure, who)} could not be priced in full, so you may need more than this.`,
+      ]
+    : [];
+};
+
+/** Why somebody who seems not to use the AI may have used it after all. */
+export const doubts = ({
+  who,
+  nameless,
+  strangers = 0,
+}: Pick<AdviceInput, 'who' | 'nameless' | 'strangers'>) => [
+  ...(nameless ? [`Some calls have no ${who}, so some of them may have used it after all.`] : []),
+  ...(strangers > 0
+    ? [
+        `The AI use of ${count(strangers, `other ${who}`)} matches nobody in your payments. Check that the ids are written the same way on both sides.`,
+      ]
+    : []),
+];
+
 export function staying(users: number, before: bigint, after: bigint, who: string): string[] {
   const leave = canLeave(users, before, after);
   if (leave === undefined) return [];
@@ -75,7 +110,9 @@ export function joining(users: number, before: bigint, after: bigint, who: strin
 function forPlan(name: string, bills: Bill[], { settings, who }: AdviceInput): Advice[] {
   const { storeFee, plans } = settings;
   const price = plans[name] ?? 0n;
-  const plan = plain(name);
+  const plan = oneLine(name);
+  const unsure = unpriced(bills, who);
+  const atLeast = unsure.length > 0 ? 'at least ' : '';
   const below = bills.filter(isBelow);
   const lost = lostOn(bills);
   const limit = price - feeOf(price, storeFee);
@@ -83,7 +120,7 @@ function forPlan(name: string, bills: Bill[], { settings, who }: AdviceInput): A
   const cap: Advice = {
     title: `Limit the AI of each ${who} on ${plan} to ${formatCents(limit)} a month`,
     lines: [
-      `That is what ${formatCents(price)} leaves${storeFee > 0n ? ' after the store fee' : ''}. It would have stopped ${below.length} of ${count(bills.length, who)} and saved ${formatCents(lost)}.`,
+      `That is what ${formatCents(price)} leaves${storeFee > 0n ? ' after the store fee' : ''}. It would have stopped ${atLeast}${below.length} of ${count(bills.length, who)} and saved ${atLeast}${formatCents(lost)}.`,
     ],
   };
 
@@ -96,24 +133,21 @@ function forPlan(name: string, bills: Bill[], { settings, who }: AdviceInput): A
     title: `Raise ${plan} from ${formatCents(price)} to ${formatCents(raised)}`,
     lines: [
       `If everybody stays, you keep ${formatCents(after - before)} more a month, which makes up for the ${formatCents(lost)} you lose.`,
+      ...unsure,
       ...staying(bills.length, before, after, who),
       ...(still > 0
-        ? [`${count(still, `${who} would`, `${who}s would`)} still cost more than they pay.`]
+        ? [
+            `${atLeast ? 'At least ' : ''}${count(still, `${who} would`, `${who}s would`)} still cost more than they pay.`,
+          ]
         : []),
     ],
   };
   // When most people cost too much, the price is wrong, and a limit would stop most of them.
   if (below.length * 2 > bills.length) return [raise, cap];
 
-  const needed = below.map((bill) => priceToCover(bill, storeFee)).sort((a, b) => Number(a - b));
-  const [least = 0n, most = 0n] = [needed[0], needed.at(-1)];
   const higher: Advice = {
     title: `Offer ${those(below.length, who)} a higher plan`,
-    lines: [
-      below.length === 1
-        ? `They would have to pay ${formatCents(least)} a month to cover their own AI.`
-        : `They would have to pay from ${formatCents(least)} to ${formatCents(most)} a month to cover their own AI.`,
-    ],
+    lines: [toCover(below, storeFee)],
   };
   // Nobody should double a price for everybody because of a few people.
   return raised > price * 2n ? [cap, higher] : [cap, higher, raise];
@@ -123,18 +157,12 @@ function forPlan(name: string, bills: Bill[], { settings, who }: AdviceInput): A
 function withoutPlans(bills: Bill[], { settings, who }: AdviceInput): Advice[] {
   const below = bills.filter(isBelow);
   if (below.length === 0) return [];
-  const needed = below
-    .map((bill) => priceToCover(bill, settings.storeFee))
-    .sort((a, b) => Number(a - b));
-  const range =
-    below.length === 1
-      ? formatCents(needed[0] ?? 0n)
-      : `from ${formatCents(needed[0] ?? 0n)} to ${formatCents(needed.at(-1) ?? 0n)}`;
+  const atLeast = bills.some((bill) => !bill.complete) ? 'at least ' : '';
   return [
     {
       title: `Limit the AI of each ${who} to what they pay${settings.storeFee > 0n ? ', after the store fee' : ''}`,
       lines: [
-        `It would have stopped ${below.length} of ${count(bills.length, who)} and saved ${formatCents(lostOn(bills))}.`,
+        `It would have stopped ${atLeast}${below.length} of ${count(bills.length, who)} and saved ${atLeast}${formatCents(lostOn(bills))}.`,
       ],
     },
     {
@@ -142,7 +170,7 @@ function withoutPlans(bills: Bill[], { settings, who }: AdviceInput): Advice[] {
         who === 'customer'
           ? `Agree on a higher price with ${those(below.length, who)}`
           : `Offer ${those(below.length, who)} a higher plan`,
-      lines: [`They would have to pay ${range} a month to cover their own AI.`],
+      lines: [toCover(below, settings.storeFee)],
     },
   ];
 }
@@ -159,7 +187,7 @@ function forFree(bills: Bill[], { who }: AdviceInput): Advice[] {
     {
       title: `Limit the AI of your free ${who}s`,
       lines: [
-        `They cost you ${formatCents(toCents(all))} a month. ${heavy} of ${count(free.length, who)} ${heavy === 1 ? 'makes' : 'make'} up half of it or more.`,
+        `They cost you ${free.every((bill) => bill.complete) ? '' : 'at least '}${formatCents(toCents(all))} a month. ${heavy} of ${count(free.length, who)} ${heavy === 1 ? 'makes' : 'make'} up half of it or more.`,
       ],
     },
   ];
@@ -171,24 +199,25 @@ export const withoutAi = (bills: Bill[]) =>
     .filter((bill) => bill.paid > 0n && !bill.usedAi)
     .sort((a, b) => (a.paid < b.paid ? 1 : a.paid > b.paid ? -1 : 0));
 
-function forUnused(bills: Bill[], { who, nameless = 0n, list }: AdviceInput): Advice[] {
+function forUnused(bills: Bill[], input: AdviceInput): Advice[] {
+  const { who, list } = input;
   const paying = bills.filter((bill) => bill.paid > 0n);
   const unused = withoutAi(bills);
   const active = paying.filter((bill) => bill.usedAi);
   // When nobody uses it, the ids or the query are more likely wrong than everybody's habits.
   if (unused.length === 0 || active.length === 0) return [];
-  const each = sum(active.map((bill) => bill.pico)) / BigInt(active.length);
-  const cost =
-    each > 0n && each < PICO_PER_CENT / 2n ? 'less than $0.01' : formatCents(toCents(each));
+  // AI without a price is not free, so people who used some do not count for the average.
+  const priced = active.filter((bill) => bill.complete);
+  const each =
+    priced.length > 0 ? sum(priced.map((bill) => bill.pico)) / BigInt(priced.length) : 0n;
+  const cost = each < PICO_PER_CENT / 2n ? 'less than $0.01' : formatCents(toCents(each));
   return [
     {
       title: `Show the AI to the ${unused.length === 1 ? `${who} who pays` : `${unused.length} ${who}s who pay`} and did not use it`,
       lines: [
-        `That is ${unused.length} of ${count(paying.length, `paying ${who}`)} in the last 30 days. Someone who does use it costs you ${cost} a month on average.`,
-        ...(nameless > 0n
-          ? [`Some calls have no ${who}, so some of them may have used it after all.`]
-          : []),
-        ...(list ? ['To see who they are:', list] : []),
+        `That is ${unused.length} of ${count(paying.length, `paying ${who}`)} in the last 30 days.${each > 0n ? ` Someone who does use it costs you ${cost} a month on average.` : ''}`,
+        ...doubts(input),
+        ...(list ? ['To save who they are, run this yourself in a terminal:', list] : []),
       ],
     },
   ];
@@ -217,7 +246,7 @@ export function advise(input: AdviceInput): Advice[] {
             title: `Then look at ${count(losing.length - MAX_PLANS, 'more plan')} where you lose less`,
             lines: losing
               .slice(MAX_PLANS)
-              .map(({ name, lost }) => `${plain(name)}: ${formatCents(lost)} a month`),
+              .map(({ name, lost }) => `${oneLine(name)}: ${formatCents(lost)} a month`),
           },
         ]
       : []),

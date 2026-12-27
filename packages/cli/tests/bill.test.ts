@@ -31,6 +31,16 @@ describe('findPrice', () => {
 const settings = { plans: { pro: 2000n }, storeFee: 15n };
 
 describe('makeBills', () => {
+  it('knows who used the AI, also without tokens', () => {
+    const rows = [
+      row({ user: 'image', model: 'gpt-image-1' }),
+      row({ user: 'nobody', model: null }),
+      row({ user: 'lost', model: 'gpt-6.1-terra', complete: false }),
+    ];
+    const used = makeBills(rows, settings).bills.map(({ user, usedAi }) => [user, usedAi]);
+    expect(Object.fromEntries(used)).toEqual({ image: true, nobody: false, lost: true });
+  });
+
   it('adds up the models of one user before it rounds', () => {
     const rows = [row({ input: 2_000n }), row({ model: 'gpt-6.1-terra', input: 2_000n })];
     // 0.4 and 0.2 cents: each alone rounds to nothing.

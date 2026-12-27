@@ -1,5 +1,6 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { findProgram } from './program.ts';
+import { variables } from './variables.ts';
 
 export type Finding = {
   status: 'query' | 'not_stored' | 'no_ai';
@@ -99,9 +100,10 @@ export const readOnlyArgs = [
   JSON.stringify(schema),
 ];
 
-function agentEnvironment(): NodeJS.ProcessEnv {
-  const { DATABASE_URL: _, ...rest } = process.env;
-  return rest;
+/** Keys and addresses that only our own commands need. */
+export function agentEnvironment(): NodeJS.ProcessEnv {
+  const hidden = new Set<string>(variables);
+  return Object.fromEntries(Object.entries(process.env).filter(([name]) => !hidden.has(name)));
 }
 
 export function findUsage(claude: string, folder: string): Promise<Finding> {

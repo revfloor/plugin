@@ -26,6 +26,8 @@ export type Spending = {
   total: bigint;
   /** True when users who are not in the payments may be missing from the rows. */
   partial?: boolean;
+  /** True when there were calls without an id, also when they have no price. */
+  nameless?: boolean;
 };
 
 export type SpendOptions = { envFile?: string; ids?: boolean; paid?: string; by: By };
@@ -50,11 +52,12 @@ export type Match = Bills & {
   strangers: { users: number; pico: bigint };
   /** Spend of calls that carried no id. */
   nameless: bigint;
+  hasNameless: boolean;
 };
 
 /** Puts what people paid next to what they cost. The ids have to be the same on both sides. */
 export function match(
-  { rows, total }: Spending,
+  { rows, total, nameless: seen = false }: Spending,
   paid: Map<string, bigint>,
   storeFee: bigint,
 ): Match {
@@ -91,16 +94,18 @@ export function match(
     return makeBill({ user, paid: amount, ...cost }, storeFee);
   });
   const nameless = total > named ? total - named : 0n;
-  return { bills: worstFirst(bills), unknownModels, strangers, nameless };
+  const hasNameless = seen || nameless > 0n;
+  return { bills: worstFirst(bills), unknownModels, strangers, nameless, hasNameless };
 }
 
-/** Reads both sides and matches them. `chooseSettings` can ask a person or read the saved file. */
-export async function spendBills(
+export type BothSides = { payments: Payment[]; spending: Spending; word: By };
+
+/** Reads what people pay and what they cost. */
+export async function readBoth(
   folder: string,
   source: SpendSource,
   options: SpendOptions,
-  chooseSettings: (payments: Payment[], word: By) => Settings | Promise<Settings>,
-) {
+): Promise<BothSides> {
   const { envFile, paid: file, by } = options;
   if (!file && !existsSync(join(folder, 'revfloor.sql'))) {
     throw new Error(
@@ -113,10 +118,25 @@ export async function spendBills(
     text !== undefined ? readPaymentFile(text) : await readApproved(folder, envFile, toPayment);
   if (payments.length === 0) throw new Error(`There are no ${word}s in your payments.`);
 
-  // First, so that nobody answers questions about prices and then finds out that a key is missing.
   const users = [...new Set(payments.map(({ user }) => user))];
   const spending = await source.read(folder, options, users);
-  const settings = await chooseSettings(payments, word);
+  const { rows, total } = spending;
+  if (rows.length === 0) {
+    throw new Error(
+      `${source.name} has no ${word} for any call in the last 30 days, and ${cost(total).toLowerCase()} of spend in total.\n${source.idAs(by)}, then run this again.`,
+    );
+  }
+  const known = new Set(users);
+  if (!rows.some(({ user }) => known.has(user))) {
+    throw new Error(
+      `None of the ids in ${source.name} are in your payments. They have to be the same on both sides.\n${source.idAs(by)}.`,
+    );
+  }
+  return { payments, spending, word };
+}
+
+/** The bills at these prices. */
+export function spendBills({ payments, spending }: BothSides, settings: Settings): Match {
   const result = match(spending, paidPerUser(payments, settings), settings.storeFee);
   const plans = new Map(
     payments.flatMap(({ user, plan }) => (plan === null ? [] : [[user, plan]])),
@@ -125,18 +145,7 @@ export async function spendBills(
     const plan = plans.get(bill.user);
     return plan === undefined ? bill : { ...bill, plan };
   });
-
-  if (spending.rows.length === 0) {
-    throw new Error(
-      `${source.name} has no ${word} for any call in the last 30 days, and ${cost(result.nameless).toLowerCase()} of spend in total.\n${source.idAs(by)}, then run this again.`,
-    );
-  }
-  if (result.strangers.users === new Set(spending.rows.map((row) => row.user)).size) {
-    throw new Error(
-      `None of the ids in ${source.name} are in your payments. They have to be the same on both sides.\n${source.idAs(by)}.`,
-    );
-  }
-  return { result, settings, payments, word, partial: spending.partial === true };
+  return result;
 }
 
 const cost = (amount: bigint) =>
@@ -149,25 +158,25 @@ export async function spendReport(
 ): Promise<Result> {
   const { ids, by } = options;
   const person = Boolean(process.stdin.isTTY && process.stdout.isTTY);
-  const { result, settings, payments, word, partial } = await spendBills(
-    folder,
-    source,
-    options,
-    (payments, word) =>
-      person
-        ? askSettings(folder, payments, word === 'customer' ? '0' : '15')
-        : savedSettings(folder, payments),
-  );
-  const { strangers, nameless } = result;
+  // First, so that nobody answers questions about prices and then finds out that a key is missing.
+  const both = await readBoth(folder, source, options);
+  const { payments, word } = both;
+  const settings = person
+    ? await askSettings(folder, payments, word === 'customer' ? '0' : '15')
+    : savedSettings(folder, payments);
+  const result = spendBills(both, settings);
+  const { strangers, nameless, hasNameless } = result;
 
   const notes = source.notes?.(payments, settings, word) ?? [];
   if (strangers.users > 0) {
     notes.push(
-      `${source.name} has ${partial ? 'at least ' : ''}${count(strangers.users, `${word} who is`, `${word}s who are`)} not in your payments${word === 'user' ? ', such as free users,' : ''} with ${cost(strangers.pico).toLowerCase()} of spend.`,
+      `${source.name} has ${both.spending.partial ? 'at least ' : ''}${count(strangers.users, `${word} who is`, `${word}s who are`)} not in your payments${word === 'user' ? ', such as free users,' : ''} with ${cost(strangers.pico).toLowerCase()} of spend.`,
     );
   }
   if (nameless > 0n) {
     notes.push(`${cost(nameless)} of spend has no ${word}. ${source.idAs(by)} to see whose it is.`);
+  } else if (hasNameless) {
+    notes.push(`Some calls have no ${word}. ${source.idAs(by)} to see whose they are.`);
   }
   const bills =
     ids || person
@@ -180,7 +189,8 @@ export async function spendReport(
       who: word,
       noPrice: source.noPrice,
       notes,
-      nameless,
+      nameless: hasNameless,
+      strangers: strangers.users,
       list: listCommand(options, source.flag),
       estimate: `${source.estimate}\nCheck them against the bill of your AI provider.`,
     }),

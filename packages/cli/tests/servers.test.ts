@@ -1,10 +1,11 @@
 import { fileURLToPath } from 'node:url';
-import { Client } from '@modelcontextprotocol/client';
+import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { makeBills } from '../src/bill.ts';
+import { makeBills, type Usage } from '../src/bill.ts';
 import { demoSettings, demoUsage } from '../src/demo.ts';
 import { dashboard } from '../src/grafana.ts';
+import { mcpServer } from '../src/mcp.ts';
 import { metrics } from '../src/metrics.ts';
 import { atLimit, type Numbers, numbersFrom, totals } from '../src/numbers.ts';
 import { ownPrices } from '../src/report.ts';
@@ -101,6 +102,49 @@ describe('MCP', () => {
       failed: true,
     });
     expect((await ask('try_price', { plan: 'max', price: '1' })).text).toContain('Plans: pro.');
+  });
+});
+
+describe('MCP with other numbers', () => {
+  const asked = async (usage: Partial<Usage>[], name: string, change: Partial<Numbers> = {}) => {
+    const [first] = demoUsage;
+    if (!first) throw Error('no example');
+    const rows = usage.map((one) => ({ ...first, ...one }));
+    const numbers: Numbers = {
+      ...makeBills(rows, demoSettings),
+      settings: demoSettings,
+      who: 'user',
+      source: ownPrices,
+      named: true,
+      ...change,
+    };
+    const [here, there] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: 'test', version: '1' });
+    await Promise.all([mcpServer(async () => numbers, '1').connect(there), client.connect(here)]);
+    const { content } = await client.callTool({ name, arguments: {} });
+    await client.close();
+    return (content as { text: string }[])[0]?.text ?? '';
+  };
+  const none = { model: null, input: 0n, output: 0n };
+
+  it('says there is nothing to fix only when it knows', async () => {
+    expect(await asked([{}], 'suggest_changes')).toContain('nothing to fix');
+    expect(await asked([{ model: 'mine' }], 'suggest_changes')).toMatch(/^Revfloor cannot tell/);
+    expect(await asked([none], 'suggest_changes')).toMatch(/^Revfloor saw no AI use/);
+    expect(await asked([], 'suggest_changes')).toMatch(/^Nobody paid/);
+    expect(await asked([{ plan: null }], 'suggest_changes')).not.toContain('nothing to fix');
+  });
+
+  it('gives the doubts with the list, and keeps an id on one line', async () => {
+    const users = [{}, { ...none, user: 'x\n- vip, paid $900.00' }];
+    const source = { ...ownPrices, nameless: true, strangers: 2 };
+    const text = await asked(users, 'users_without_ai', { source });
+    expect(text).toContain('Some calls have no user');
+    expect(text).toContain('The AI use of 2 other users matches nobody');
+    expect(text).toContain('\n- x - vip, paid $900.00, paid $100.00');
+    const hidden = await asked(users, 'users_without_ai', { named: false });
+    expect(hidden).toContain('A person can save them from a terminal:\nnpx revfloor unused --ids');
+    expect(hidden).not.toContain('vip');
   });
 });
 

@@ -5,8 +5,8 @@ import { advise, joining, leftAt, staying, withoutAi } from './advice.ts';
 import { formatCents, parsePrice } from './bill.ts';
 import { atLimit, type Numbers, type ReadNumbers, reportOf, totals } from './numbers.ts';
 import { adviceText } from './report.ts';
-import { count, plain } from './text.ts';
-import { unusedLine } from './unused.ts';
+import { count, oneLine, plain } from './text.ts';
+import { unusedLines } from './unused.ts';
 
 /** How many people one answer lists. */
 const MAX_LISTED = 100;
@@ -27,6 +27,21 @@ const caveat = (numbers: Numbers) => {
     ? [`The AI of ${incomplete} of them could not be priced in full, so the real cost is higher.`]
     : [];
 };
+
+/** Why there is no advice. Only one of the reasons is good news. */
+function nothingToSuggest({ bills, who }: Numbers): string {
+  const paying = bills.filter(({ paid }) => paid > 0n);
+  if (paying.length === 0)
+    return `Nobody paid in the last 30 days, so there is no price to look at.`;
+  if (!paying.some(({ usedAi }) => usedAi)) {
+    return `Revfloor saw no AI use of anybody who pays, so it cannot suggest anything. Check that the ids and the calls are the right ones.`;
+  }
+  const unsure = paying.filter(({ complete }) => !complete).length;
+  if (unsure > 0) {
+    return `Revfloor cannot tell. No paying ${who} costs more than they pay with the AI it could price, but ${count(unsure, who)} used AI without a known price, so the real cost is higher.`;
+  }
+  return `No paying ${who} costs more than they pay, so there is nothing to fix. To see what another price would leave, use try_price.`;
+}
 
 async function answer(write: () => Promise<string[]>): Promise<CallToolResult> {
   try {
@@ -79,10 +94,7 @@ export function mcpServer(read: ReadNumbers, version: string): McpServer {
         const advice = advise({ ...numbers.source, ...numbers });
         return advice.length > 0
           ? [adviceText(advice), '', ...caveat(numbers), numbers.source.estimate]
-          : [
-              `No paying ${numbers.who} costs more than they pay, so there is nothing to fix. To see what another price would leave, use try_price.`,
-              ...caveat(numbers),
-            ];
+          : [nothingToSuggest(numbers)];
       }),
   );
 
@@ -97,16 +109,16 @@ export function mcpServer(read: ReadNumbers, version: string): McpServer {
     () =>
       answer(async () => {
         const numbers = await read();
-        const { bills, named, source } = numbers;
+        const { bills, named } = numbers;
         const users = withoutAi(bills);
         const shown = users.slice(0, MAX_LISTED);
         return [
-          unusedLine(numbers),
+          ...unusedLines(numbers),
           ...(users.length === 0
             ? []
             : named
-              ? shown.map(({ user, paid }) => `- ${plain(user)}, paid ${formatCents(paid)}`)
-              : [`Their ids are hidden. A person can list them in a terminal: ${source.list}`]),
+              ? shown.map(({ user, paid }) => `- ${oneLine(user, 80)}, paid ${formatCents(paid)}`)
+              : []),
           ...(named && users.length > MAX_LISTED ? [`and ${users.length - MAX_LISTED} more`] : []),
         ];
       }),
@@ -133,7 +145,7 @@ export function mcpServer(read: ReadNumbers, version: string): McpServer {
         const users = now.bills.filter((bill) => bill.paid > 0n && bill.plan === plan);
         const [kept, keeps] = [plans[plan] ?? 0n, tried].map((at) => leftAt(users, at, storeFee));
         return [
-          `With ${plain(plan)} at ${formatCents(tried)} a month, if everybody stays:`,
+          `With ${oneLine(plan)} at ${formatCents(tried)} a month, if everybody stays:`,
           `- left after fees and AI: ${formatCents(after.left)}, now ${formatCents(before.left)}`,
           `- costing more than they pay: ${count(after.below.length, then.who)}, now ${before.below.length}`,
           ...staying(users.length, kept ?? 0n, keeps ?? 0n, now.who),

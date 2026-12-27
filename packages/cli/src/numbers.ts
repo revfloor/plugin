@@ -3,7 +3,7 @@ import { type Bill, type Bills, feeOf, makeBills, type Settings, toCents } from 
 import { toUsage } from './database.ts';
 import { demoSettings, demoUsage } from './demo.ts';
 import { ownPrices, report, type Source } from './report.ts';
-import { type By, type SpendSource, spendBills } from './spend.ts';
+import { type By, readBoth, type SpendSource, spendBills } from './spend.ts';
 import { listCommand } from './unused.ts';
 
 export type NumbersOptions = {
@@ -31,7 +31,7 @@ const KEEP = 60_000;
 
 /**
  * The numbers for the commands that keep running. They ask nothing, so they need an approved query and
- * saved prices. A program can ask many times in a row, so an answer is kept for a minute.
+ * saved prices. A program can ask many times in a row, so what it read is kept for a minute.
  */
 export function numbersFrom(folder: string, options: NumbersOptions): ReadNumbers {
   const change = (settings: Settings, prices: Settings['plans'] = {}): Settings => {
@@ -43,49 +43,48 @@ export function numbersFrom(folder: string, options: NumbersOptions): ReadNumber
     return { ...settings, plans: { ...settings.plans, ...prices } };
   };
 
-  async function read(prices?: Settings['plans']): Promise<Omit<Numbers, 'named'>> {
+  /** Asks the database or the tool. What comes back can be worked out at any price. */
+  async function read(): Promise<(prices?: Settings['plans']) => Omit<Numbers, 'named'>> {
     const { spend } = options;
     if (spend) {
-      const { result, settings, word } = await spendBills(folder, spend, options, (payments) => {
-        if (prices && payments.some(({ paid }) => paid !== undefined)) {
+      const both = await readBoth(folder, spend, options);
+      return (prices) => {
+        if (prices && both.payments.some(({ paid }) => paid !== undefined)) {
           throw new Error('The payments file has amounts, not plans, so a price cannot be tried.');
         }
-        return change(savedSettings(folder, payments), prices);
-      });
-      const source = {
-        who: word,
-        noPrice: spend.noPrice,
-        notes: [],
-        estimate: spend.estimate,
-        nameless: result.nameless,
-        list: listCommand(options, spend.flag),
+        const settings = change(savedSettings(folder, both.payments), prices);
+        const result = spendBills(both, settings);
+        const source = {
+          who: both.word,
+          noPrice: spend.noPrice,
+          notes: [],
+          estimate: spend.estimate,
+          nameless: result.hasNameless,
+          strangers: result.strangers.users,
+          list: listCommand(options, spend.flag),
+        };
+        return { ...result, settings, who: both.word, source };
       };
-      return { ...result, settings, who: word, source };
     }
     const usage = options.demo ? demoUsage : await readApproved(folder, options.envFile, toUsage);
-    const saved = options.demo ? demoSettings : savedSettings(folder, usage);
-    const settings = change(saved, prices);
-    return {
-      ...makeBills(usage, settings),
-      settings,
-      who: 'user',
-      source: { ...ownPrices, list: listCommand(options) },
+    const source = { ...ownPrices, list: listCommand(options) };
+    return (prices) => {
+      const saved = options.demo ? demoSettings : savedSettings(folder, usage);
+      const settings = change(saved, prices);
+      return { ...makeBills(usage, settings), settings, who: 'user', source };
     };
   }
 
-  const kept = new Map<string, { until: number; numbers: ReturnType<typeof read> }>();
+  let kept: { until: number; at: ReturnType<typeof read> } | undefined;
   return async (prices) => {
-    const key = JSON.stringify(Object.entries(prices ?? {}).map(([k, v]) => [k, String(v)]));
-    const before = kept.get(key);
-    let numbers = before && before.until > Date.now() ? before.numbers : undefined;
-    if (!numbers) {
-      numbers = read(prices);
-      // A price someone tried is not asked for again and again, so only the last few are kept.
-      if (kept.size > 20) kept.clear();
-      kept.set(key, { until: Date.now() + KEEP, numbers });
-      numbers.catch(() => kept.delete(key));
+    if (!kept || kept.until <= Date.now()) {
+      const fresh = { until: Date.now() + KEEP, at: read() };
+      kept = fresh;
+      fresh.at.catch(() => {
+        if (kept === fresh) kept = undefined;
+      });
     }
-    const { bills, ...rest } = await numbers;
+    const { bills, ...rest } = (await kept.at)(prices);
     // Ids can reach the company behind an agent, or a screen in the office, so they are off by default.
     const named = Boolean(options.ids || options.demo);
     const shown = named

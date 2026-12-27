@@ -8,9 +8,10 @@ import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { parseEnv } from 'node:util';
 
-const option = String.raw`(?:\s+(?:--ids|--litellm|--langfuse|--vercel|--by[\s=]\w+|--(?:env-file|paid|costs)[\s=][\w./-]+))*`;
+// A new line starts another command, so only spaces and tabs can separate the words.
+const option = String.raw`(?:[ \t]+(?:--ids|--litellm|--langfuse|--vercel|--by[ \t=]\w+|--(?:env-file|paid|costs)[ \t=][\w./-]+))*`;
 const alone = new RegExp(
-  String.raw`^\s*npx\s+(?:(?:--yes|-y)\s+)?revfloor(?:@[\w.-]+)?${option}\s+(?:approve|report|litellm|langfuse|vercel|csv|unused)${option}\s*$`,
+  String.raw`^[ \t]*npx[ \t]+(?:(?:--yes|-y)[ \t]+)?revfloor(?:@[\w.-]+)?${option}[ \t]+(?:approve|report|litellm|langfuse|vercel|csv|unused)${option}[ \t]*$`,
 );
 
 const visible = (text) => text.replace(/\r\n?/g, '\n').replace(/(?![\n\t])[\p{Cc}\p{Cf}]/gu, '?');

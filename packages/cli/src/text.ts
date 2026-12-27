@@ -6,6 +6,9 @@ import { styleText } from 'node:util';
  */
 export const plain = (text: string) => text.replace(/(?![\n\t])[\p{Cc}\p{Cf}]/gu, '?');
 
+/** For an id or a name inside a line, so that nobody can add lines of their own. */
+export const oneLine = (text: string, most = 40) => plain(text).replace(/\s/g, ' ').slice(0, most);
+
 export const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /** Breaks long lines between words, leaving room for the frame on the left. */

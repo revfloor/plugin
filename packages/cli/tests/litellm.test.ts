@@ -141,9 +141,22 @@ describe.skipIf(!url)('on a real PostgreSQL', () => {
 
   it('adds up today and the 29 days before', async () => {
     expect(await readSpending(url ?? '', 'user')).toEqual({
-      rows: [{ user: 'a', model: 'm', pico: 7_000_000_000n, calls: 2n }],
+      rows: [{ user: 'a', model: 'm', pico: 7_000_000_000n, calls: 2n, used: true }],
       total: 14_000_000_000n,
+      nameless: false,
     });
+  });
+
+  it('counts somebody whose requests all failed, and calls at $0 without a user', async () => {
+    const today = `to_char(now() AT TIME ZONE 'utc', 'YYYY-MM-DD')`;
+    await sql(`
+      INSERT INTO "LiteLLM_DailyEndUserSpend" VALUES ('failed', ${today}, 'm', 0, 0);
+      INSERT INTO "LiteLLM_DailyUserSpend" VALUES (NULL, ${today}, 'mine', 0, 5)`);
+    const spending = await readSpending(url ?? '', 'user');
+    expect(spending.nameless).toBe(true);
+    const paid = new Map(['a', 'failed', 'nobody'].map((user) => [user, 2000n]));
+    const used = match(spending, paid, 0n).bills.map(({ user, usedAi }) => [user, usedAi]);
+    expect(Object.fromEntries(used)).toEqual({ a: true, failed: true, nobody: false });
   });
 
   it('says so when the database is not the one of LiteLLM', async () => {
